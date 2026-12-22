@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OVERRUN</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="An online multiplayer maze chase. Climb, dodge the bugs, and stay above the glitch.">
+<meta name="theme-color" content="#14533f">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body data-screen="home">
+<canvas id="stage" aria-label="Game maze"></canvas>
+
+<main id="home" class="panel">
+  <h1>OVERRUN</h1>
+  <p class="lead">Climb an endless maze with up to eight players. The glitch eats everything below. Last one running wins.</p>
+  <form id="join" autocomplete="off">
+    <label for="name">Your name</label>
+    <input id="name" maxlength="12" placeholder="Guest" spellcheck="false" enterkeyhint="go">
+    <button id="play" class="key primary" type="submit">Play online</button>
+  </form>
+  <div class="pair">
+    <button id="create" class="key" type="button">Private room</button>
+    <button id="practice" class="key" type="button">Practice vs bots</button>
+  </div>
+  <form id="code-form" class="code" autocomplete="off">
+    <label for="code">Got a room code?</label>
+    <input id="code" maxlength="4" placeholder="ABCD" spellcheck="false" autocapitalize="characters">
+    <button class="key" type="submit">Join</button>
+  </form>
+  <p id="notice" role="alert"></p>
+  <section aria-labelledby="how">
+    <h2 id="how">How to play</h2>
+    <ul id="legend"></ul>
+    <p class="keys"><b>Move</b> arrow keys, WASD or swipe. <b>Pulse</b> space or the button. <b>Mute</b> M.</p>
+  </section>
+</main>
+
+<div id="hud">
+  <div id="stats">
+    <div id="lives" role="img"></div>
+    <div class="figure"><b id="score">0</b><span>score</span></div>
+    <div class="figure"><b id="height">0</b><span>height</span></div>
+  </div>
+  <ol id="ranks" aria-label="Players"></ol>
+  <p id="banner" role="status"></p>
+  <p id="watching"></p>
+  <p id="margin"></p>
+  <button id="pulse" type="button" aria-label="Pulse"><i></i><span>Pulse</span></button>
+</div>
+
+<section id="room" class="panel" aria-labelledby="room-title">
+  <h2 id="room-title"></h2>
+  <p id="room-note"></p>
+  <ol id="members"></ol>
+  <div id="bots" class="stepper">
+    <span>Bots</span>
+    <button id="fewer" class="key" type="button" aria-label="Fewer bots">−</button>
+    <b id="bot-count">3</b>
+    <button id="more" class="key" type="button" aria-label="More bots">+</button>
+  </div>
+  <button id="start" class="key primary" type="button">Start round</button>
+  <button id="share" class="key" type="button">Copy invite link</button>
+</section>
+
+<div id="corner">
+  <button id="mute" class="key small" type="button"></button>
+  <button id="leave" class="key small" type="button">Leave</button>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,164 @@
+import { W, PITCH, CELL_COLS, DX, DY, LEFT, RIGHT } from './constants.js';
+import { mulberry32 } from './rng.js';
+
+const OPEN = 1;
+const DOT = 2;
+const POWER = 4;
+const TUNNEL = 8;
+
+const WALL_PIECE = 0;
+const UNSET = -1;
+const PIECE_SIZES = [2, 3, 3, 4, 4, 5];
+
+/**
+ * Endless maze, generated bottom-up and fully determined by its seed.
+ *
+ * Coarse cells are grouped into random pieces of at most five cells, and
+ * corridors run along the borders between different pieces. The number of piece
+ * changes around a lattice point can never be exactly one, so dead ends are
+ * impossible, and pieces that small cannot contain holes, so every corridor is
+ * reachable from every other.
+ */
+export class Maze {
+  constructor(seed) {
+    this.seed = seed >>> 0;
+    this.rows = []; // rows[y] = Uint8Array(W) of flags
+    this.random = mulberry32(this.seed);
+    this.cells = []; // cells[r][c] = piece id
+    this.sizes = [0];
+    this.lastTunnel = 0;
+    this.nextPower = 3;
+  }
+
+  ensure(y) {
+    while (this.rows.length <= y) this.#emitCellRow(this.rows.length / PITCH);
+  }
+
+  #flags(x, y) {
+    if (y < 0 || x < 0 || x >= W) return 0;
+    this.ensure(y);
+    return this.rows[y][x];
+  }
+
+  isOpen(x, y) {
+    return (this.#flags(x, y) & OPEN) !== 0;
+  }
+
+  hasDot(x, y) {
+    return (this.#flags(x, y) & DOT) !== 0;
+  }
+
+  hasPower(x, y) {
+    return (this.#flags(x, y) & POWER) !== 0;
+  }
+
+  /** Rows where the maze wraps from one side to the other. */
+  isTunnel(y) {
+    return (this.#flags(0, y) & TUNNEL) !== 0;
+  }
+
+  canGo(x, y, dir) {
+    if (dir < 0) return false;
+    if ((dir === LEFT && x === 0) || (dir === RIGHT && x === W - 1)) return this.isTunnel(y);
+    return this.isOpen(x + DX[dir], y + DY[dir]);
+  }
+
+  #cell(c, r) {
+    if (r < 0 || c < 0 || c >= CELL_COLS) return WALL_PIECE;
+    while (this.cells.length <= r) this.cells.push(new Int32Array(CELL_COLS).fill(UNSET));
+    return this.cells[r][c];
+  }
+
+  #assignRow(r) {
+    for (let c = 0; c < CELL_COLS; c++) {
+      if (this.#cell(c, r) !== UNSET) continue;
+      const atEdge = c === 0 || c === CELL_COLS - 1;
+      if (atEdge && r >= 2 && this.random() < 0.16) {
+        this.cells[r][c] = WALL_PIECE;
+        continue;
+      }
+      this.#growPiece(c, r);
+    }
+  }
+
+  #growPiece(c, r) {
+    const target = PIECE_SIZES[Math.floor(this.random() * PIECE_SIZES.length)];
+    const id = this.sizes.length;
+    const members = [[c, r]];
+    this.cells[r][c] = id;
+    while (members.length < target) {
+      const options = [];
+      for (const [mc, mr] of members) {
+        for (let d = 0; d < 4; d++) {
+          const nc = mc + DX[d];
+          const nr = mr + DY[d];
+          if (nr >= r && nr <= r + 2 && this.#cell(nc, nr) === UNSET) options.push([nc, nr]);
+        }
+      }
+      if (!options.length) break;
+      const pick = options[Math.floor(this.random() * options.length)];
+      this.cells[pick[1]][pick[0]] = id;
+      members.push(pick);
+    }
+    this.sizes.push(members.length);
+    if (members.length === 1) this.#absorbSingle(c, r);
+  }
+
+  /** Lone cells make fiddly little blocks; fold them into a small neighbour. */
+  #absorbSingle(c, r) {
+    const own = this.cells[r][c];
+    const options = [];
+    for (let d = 0; d < 4; d++) {
+      const id = this.#cell(c + DX[d], r + DY[d]);
+      if (id > 0 && id !== own && this.sizes[id] <= 3) options.push(id);
+    }
+    if (!options.length) return;
+    const id = options[Math.floor(this.random() * options.length)];
+    this.cells[r][c] = id;
+    this.sizes[id]++;
+    this.sizes[own] = 0;
+  }
+
+  #emitCellRow(r) {
+    this.#assignRow(r);
+    const horizontal = (c) => this.#cell(c, r - 1) !== this.#cell(c, r);
+    const vertical = (c, row) => this.#cell(c - 1, row) !== this.#cell(c, row);
+    const line = new Uint8Array(W);
+    const mid = [];
+    for (let i = 1; i < PITCH; i++) mid.push(new Uint8Array(W));
+
+    const junctions = [];
+    for (let c = 0; c <= CELL_COLS; c++) {
+      const x = c * PITCH;
+      if (c < CELL_COLS && horizontal(c)) {
+        const flags = this.random() < 0.75 ? OPEN | DOT : OPEN;
+        for (let i = 1; i < PITCH; i++) line[x + i] = flags;
+      }
+      if (vertical(c, r)) {
+        const flags = this.random() < 0.75 ? OPEN | DOT : OPEN;
+        for (const row of mid) row[x] = flags;
+      }
+      const open =
+        (c > 0 && horizontal(c - 1)) ||
+        (c < CELL_COLS && horizontal(c)) ||
+        vertical(c, r) ||
+        vertical(c, r - 1);
+      if (open) {
+        line[x] = this.random() < 0.8 ? OPEN | DOT : OPEN;
+        junctions.push(x);
+      }
+    }
+
+    if (r >= this.nextPower && junctions.length) {
+      line[junctions[Math.floor(this.random() * junctions.length)]] = OPEN | POWER;
+      this.nextPower = r + 3 + Math.floor(this.random() * 4);
+    }
+    const sidesOpen = line[0] & OPEN && line[W - 1] & OPEN;
+    if (sidesOpen && r - this.lastTunnel >= 3 && this.random() < 0.4) {
+      line[0] |= TUNNEL;
+      line[W - 1] |= TUNNEL;
+      this.lastTunnel = r;
+    }
+    this.rows.push(line, ...mid);
+  }
+}
