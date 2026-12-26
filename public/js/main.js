@@ -426,7 +426,8 @@ $('share').addEventListener('click', async () => {
   }
   setTimeout(() => setText($('share'), 'Copy invite link'), 2500);
 });
-for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, wakeAudio);
+// Fingers count as a gesture when they lift, mice and keys when they press.
+for (const type of ['pointerdown', 'pointerup', 'keydown']) window.addEventListener(type, wakeAudio);
 // After a mouse click, hand the keyboard back to the game.
 $('corner').addEventListener('click', (e) => e.detail && playing() && document.activeElement?.blur());
 

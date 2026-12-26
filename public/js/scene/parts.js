@@ -318,7 +318,7 @@ const looseKey = (k, color, x, z, art, yaw) => {
   k.add(loft([[0, 1.25, 1.25, 0.24], [0.1, 1.25, 1.25, 0.24], [0.52, 1.05, 1.05, 0.2], [0.62, 0.96, 0.96, 0.19], [0.65, 0.84, 0.84, 0.17], [0.62, 0.5, 0.5, 0.12]], 5), color, { at: [x, 0, z], turn: [0, yaw, 0], rough: 0.35 });
   k.add(relief(art, 0.5, 0.03), '#4a4032', { at: [x, 0.625, z], turn: [0, yaw, 0] });
 };
-const ARROW = ['  #  ', ' ### ', '#####', '  #  ', '  #  '];
+const ARROW = ['   #   ', '  ###  ', ' ##### ', '#######'];
 export const arrowKeys = cached((k) => {
   looseKey(k, '#fdf8e8', 0, -0.7, ARROW, 0);
   looseKey(k, '#eadfc3', -1.35, 0.65, ARROW, PI / 2);
