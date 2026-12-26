@@ -30,7 +30,7 @@ function play({ delay, jitter = 0, seed, ticks = 900 }) {
       predictor = new Predictor(msg, me, (m) => later(() => room.message(me, m), true));
     } else if (msg.t === 's') predictor.receive(msg);
   };
-  me = room.join('Tester', (text) => later(() => receive(JSON.parse(text)), false));
+  me = room.join({ name: 'Tester' }, (text) => later(() => receive(JSON.parse(text)), false));
   room.startRound();
 
   const truth = new Map(); // tick -> where the server had us
@@ -81,7 +81,7 @@ test('prediction stays close on a jittery connection', () => {
 
 test('a player who sends nothing stays put', () => {
   const room = new Room({ bots: 2, random: mulberry32(3) });
-  const id = room.join('Idle', () => {});
+  const id = room.join({ name: 'Idle' }, () => {});
   room.startRound();
   const p = room.world.player(id);
   const { x, y } = p;

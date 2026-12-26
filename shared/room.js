@@ -1,12 +1,16 @@
 import {
-  MAX_PLAYERS, SNAPSHOT_EVERY, TICK_RATE, OUT,
+  EMOTES, HATS, MAX_PLAYERS, SNAPSHOT_EVERY, TICK_RATE, OUT, seconds,
 } from './constants.js';
 import { World } from './world.js';
-import { cleanName, packBug, packPlayer } from './protocol.js';
+import { giveAwards } from './awards.js';
+import {
+  cleanHat, cleanName, packBug, packPlayer,
+} from './protocol.js';
 
 const PUBLIC_FILL = 5; // public rounds are topped up with bots to this many
-const LOBBY_TICKS = 5 * TICK_RATE;
-const RESULT_TICKS = 9 * TICK_RATE;
+const LOBBY_TICKS = seconds(5);
+const RESULT_TICKS = seconds(11);
+const EMOTE_GAP = seconds(0.6);
 const BOT_NAMES = ['Ada', 'Turing', 'Hopper', 'Knuth', 'Lovelace', 'Dijkstra', 'Hamilton', 'Babbage'];
 
 /**
@@ -22,6 +26,7 @@ export class Room {
     this.members = new Map();
     this.nextId = 1;
     this.phase = 'lobby';
+    this.clock = 0; // ticks since the room opened
     this.timer = 0;
     this.world = null;
     this.humansGone = 0;
@@ -46,16 +51,17 @@ export class Room {
   }
 
   /** `send` receives JSON strings. Returns the member id, or 0 if full. */
-  join(rawName, send) {
+  join({ name: rawName, hat: rawHat }, send) {
     if (this.members.size >= MAX_PLAYERS) return 0;
     const name = cleanName(rawName);
+    const hat = cleanHat(rawHat);
     const seat = this.#spareSeat();
     const used = new Set([...this.members.values()].map((m) => m.color));
     let color = seat?.color ?? 0;
     while (used.has(color)) color = (color + 1) % MAX_PLAYERS;
     const id = seat?.id ?? this.nextId++;
-    if (seat) this.world.takeSeat(seat, name, color);
-    this.members.set(id, { id, name, color, wins: 0, send });
+    if (seat) this.world.takeSeat(seat, { name, color, hat });
+    this.members.set(id, { id, name, color, hat, wins: 0, quietUntil: 0, send });
     send(JSON.stringify({ t: 'welcome', id, code: this.code, pub: this.isPublic }));
     if (this.world) {
       send(this.#roundMessage());
@@ -76,13 +82,33 @@ export class Room {
 
   /** Handle one parsed, untrusted client message. */
   message(id, msg) {
-    if (!this.members.has(id) || msg === null || typeof msg !== 'object') return;
+    const member = this.members.get(id);
+    if (!member || msg === null || typeof msg !== 'object') return;
+    const world = this.phase === 'play' ? this.world : null;
     switch (msg.t) {
       case 'i':
-        if (this.phase === 'play') this.world.input(id, msg.k, msg.d);
+        world?.input(id, msg.k, msg.d);
+        break;
+      case 'use':
+        world?.requestUse(id, msg.k);
         break;
       case 'pulse':
-        if (this.phase === 'play') this.world.requestPulse(id);
+        world?.requestPulse(id);
+        break;
+      case 'haunt':
+        world?.haunt(id, msg.x, msg.y);
+        break;
+      case 'say':
+        if (!Number.isInteger(msg.n) || msg.n < 0 || msg.n >= EMOTES) return;
+        if (this.clock < member.quietUntil) return;
+        member.quietUntil = this.clock + EMOTE_GAP;
+        this.#broadcast(JSON.stringify({ t: 'say', id, n: msg.n }));
+        break;
+      case 'hat':
+        // Between rounds only: nobody changes their head mid-chase.
+        if (world) return;
+        member.hat = cleanHat(msg.n);
+        this.#announce();
         break;
       case 'bots':
         if (this.isPublic || id !== this.host || !Number.isInteger(msg.n)) return;
@@ -97,6 +123,7 @@ export class Room {
   }
 
   tick() {
+    this.clock++;
     if (this.phase === 'play') {
       this.#tickRound();
     } else if (this.timer > 0 && --this.timer === 0 && this.isPublic) {
@@ -105,7 +132,7 @@ export class Room {
   }
 
   startRound() {
-    const players = [...this.members.values()].map(({ id, name, color }) => ({ id, name, color }));
+    const players = [...this.members.values()].map(({ id, name, color, hat }) => ({ id, name, color, hat }));
     const wanted = this.isPublic ? PUBLIC_FILL - players.length : this.bots;
     const count = Math.max(0, Math.min(wanted, MAX_PLAYERS - players.length));
     const used = new Set(players.map((p) => p.color));
@@ -115,7 +142,8 @@ export class Room {
       while (used.has(color)) color++;
       used.add(color);
       const name = BOT_NAMES[(offset + i) % BOT_NAMES.length];
-      players.push({ id: this.nextId++, name, color, bot: true });
+      const hat = Math.floor(this.random() * HATS);
+      players.push({ id: this.nextId++, name, color, hat, bot: true });
     }
     if (!players.length) return;
     this.world = new World({ seed: Math.floor(this.random() * 2 ** 31), players });
@@ -155,7 +183,7 @@ export class Room {
       seed: world.maze.seed,
       start: world.start,
       eaten: [...world.eaten],
-      players: world.players.map(({ id, name, color, bot }) => ({ id, name, color, bot })),
+      players: world.players.map(({ id, name, color, hat, bot }) => ({ id, name, color, hat, bot })),
     });
   }
 
@@ -170,6 +198,8 @@ export class Room {
       gv: world.glitchStep,
       p: world.players.map(packPlayer),
       b: world.bugs.map(packBug),
+      tr: world.traps.map(({ id, x, y, by }) => [id, x, y, by]),
+      ev: world.event ? [world.event.kind, world.event.from, world.event.to] : 0,
       l: lead,
       dots,
       e: events,
@@ -180,9 +210,9 @@ export class Room {
     return JSON.stringify({
       t: 'over',
       next: this.isPublic ? Math.ceil(this.timer / TICK_RATE) : 0,
-      standings: this.world.standings().map((p) => ({
-        id: p.id, name: p.name, color: p.color, bot: p.bot, score: p.score, row: p.row,
-      })),
+      standings: this.world.standings().map(({ id, name, color, hat, bot, score, row, stats }) =>
+        ({ id, name, color, hat, bot, score, row, stats })),
+      awards: giveAwards(this.world.players),
     });
   }
 
@@ -195,7 +225,7 @@ export class Room {
       host: this.host,
       bots: this.bots,
       wait: this.phase === 'lobby' ? Math.ceil(this.timer / TICK_RATE) : 0,
-      members: [...this.members.values()].map(({ id, name, color, wins }) => ({ id, name, color, wins })),
+      members: [...this.members.values()].map(({ id, name, color, hat, wins }) => ({ id, name, color, hat, wins })),
     }));
   }
 

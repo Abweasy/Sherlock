@@ -1,13 +1,21 @@
-// Compact array encoding for the entities that go in every snapshot.
-const PLAYER_FIELDS = [
-  'id', 'x', 'y', 'd', 'w', 'st', 'lives', 'score', 'charge', 'pow', 'frz', 'inv', 'resp', 'row',
-];
-const BUG_FIELDS = ['id', 'k', 'x', 'y', 'd', 'w', 'z'];
+import { HATS } from './constants.js';
 
-const pack = (fields) => (o) => fields.map((f) => o[f]);
-const unpack = (fields) => (a) => {
+// Compact array encoding for the entities that go in every snapshot. Fields
+// that are usually zero come last, because trailing zeros are left out.
+const PLAYER_FIELDS = [
+  'id', 'x', 'y', 'd', 'w', 'st', 'lives', 'score', 'charge', 'row', 'item', 'str',
+  'inv', 'shd', 'pow', 'frz', 'resp', 'tur', 'air', 'tx', 'ty',
+];
+const BUG_FIELDS = ['id', 'k', 'x', 'y', 'd', 'w', 'z', 't'];
+
+const pack = (fields) => (o) => {
+  const values = fields.map((f) => o[f]);
+  while (values.at(-1) === 0) values.pop();
+  return values;
+};
+const unpack = (fields) => (values) => {
   const o = {};
-  fields.forEach((f, i) => (o[f] = a[i]));
+  fields.forEach((f, i) => (o[f] = values[i] ?? 0));
   return o;
 };
 
@@ -29,3 +37,5 @@ export function cleanCode(raw) {
     .replace(/[^A-Z]/g, '')
     .slice(0, 4);
 }
+
+export const cleanHat = (raw) => (Number.isInteger(raw) && raw >= 0 && raw < HATS ? raw : 0);

@@ -1,9 +1,10 @@
 // Bot brain: flood-fill the nearby maze, discard tiles a threat reaches first,
 // and head for the most rewarding tile that is left.
 import {
-  UNIT, W, DX, DY, NONE, UP, ALIVE, PULSE_COST, LURKER, PULSE_RADIUS,
+  UNIT, W, DX, DY, NONE, UP, ALIVE, PULSE_COST, LURKER, WORM, CRAWLER, PULSE_RADIUS,
 } from './constants.js';
-import { distance, tileX, tileY } from './actors.js';
+import { distance, tileAt, tileX, tileY, wormBody } from './actors.js';
+import { wantsPower } from './powers.js';
 import { hash } from './rng.js';
 
 const BELOW = 8;
@@ -48,6 +49,11 @@ function threats(world, me, y0) {
     const y = tileY(b);
     if (y < y0 || y >= y0 + ROWS) continue;
     sources.push([x, y, 0]);
+    if (b.k === WORM) for (const part of wormBody(b)) sources.push([tileX(part), tileY(part), 0]);
+    if (b.k === CRAWLER) {
+      const next = tileAt(b.w);
+      if (b.z !== 0) sources.push([tileX(next), tileY(next), 0]);
+    }
     if (b.k !== LURKER) continue;
     // Treat every tile a lurker can see as nearly on top of it.
     for (let d = 0; d < 4; d++) {
@@ -103,6 +109,8 @@ function chooseDir(world, me) {
     loot[j] = loot[from] + (prey.get(j) || 0);
     if (fresh && maze.hasDot(nx, ny)) loot[j] += 1;
     if (fresh && maze.hasPower(nx, ny)) loot[j] += 12;
+    if (fresh && maze.hasKey(nx, ny)) loot[j] += me.item ? 1 : 9;
+    if (maze.hasPad(nx, ny)) loot[j] += margin < 16 ? 10 : 3;
     let value = loot[j] + (ny - y) * climb - d * 0.45;
     if (first[j] === me.d) value += 1.5; // avoid dithering
     if (value > bestValue) {
@@ -143,5 +151,9 @@ export function thinkBot(world, me) {
   const reaction = 4 + (hash(me.id, world.maze.seed) % 5);
   if ((world.tick + me.id) % reaction !== 0) return;
   me.w = chooseDir(world, me);
+  // Pop-ups in the face make for some poor decisions.
+  const roll = hash(world.tick, me.id);
+  if (me.daze > 0 && roll % 5 < 2) me.w = (roll >>> 4) % 4;
   if (wantsPulse(world, me)) me.pulse = true;
+  if (wantsPower(world, me)) me.use = true;
 }

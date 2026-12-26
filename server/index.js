@@ -62,7 +62,7 @@ export function startServer({ port = 0, host } = {}) {
         send(JSON.stringify({ t: 'err', message: found.error }));
         return socket.close(1000);
       }
-      id = found.room.join(msg.name, send);
+      id = found.room.join(msg, send);
       if (id) room = found.room;
     });
     socket.on('pong', () => (socket.alive = true));

@@ -4,25 +4,11 @@ import { World } from '../shared/world.js';
 import { Room } from '../shared/room.js';
 import { tileX, tileY } from '../shared/actors.js';
 import {
-  UNIT, WU, UP, DOWN, LEFT, RIGHT, NONE, ALIVE, DEAD, OUT, HUNTER, PULSE_COST, START_LIVES,
+  UNIT, WU, UP, DOWN, LEFT, RIGHT, NONE, ALIVE, DEAD, OUT, CRAWLER, PULSE_COST, START_LIVES,
 } from '../shared/constants.js';
+import { bugOn, kinds, roster, running } from './helpers.js';
 
-const roster = (n, bot = false) =>
-  Array.from({ length: n }, (_, i) => ({ id: i + 1, name: `P${i + 1}`, color: i, bot }));
-
-/** A round that is already under way, without stray bugs. */
-function running(n = 2, seed = 9) {
-  const world = new World({ seed, players: roster(n) });
-  world.nextBugRow = Infinity;
-  while (world.tick < world.start) world.step();
-  world.drain();
-  return world;
-}
-
-const kinds = (world) => world.drain().events.map((e) => e[0]);
-const bugOn = (p) => ({ id: 1, k: HUNTER, x: p.x, y: p.y, d: NONE, w: NONE, z: 0 });
-
-test('bot rounds finish, and nobody ever leaves the corridors', () => {
+test('bot rounds finish, and nobody leaves the corridors except in the air', () => {
   for (let seed = 1; seed <= 15; seed++) {
     const world = new World({ seed: seed * 1009, players: roster(6, true) });
     while (!world.over) {
@@ -31,6 +17,7 @@ test('bot rounds finish, and nobody ever leaves the corridors', () => {
       for (const e of [...world.players.filter((p) => p.st === ALIVE), ...world.bugs]) {
         assert.ok(Number.isInteger(e.x) && Number.isInteger(e.y));
         assert.ok(e.x >= 0 && e.x < WU, `x out of range: ${e.x}`);
+        if (e.air > 0 || (e.k === CRAWLER && e.z < 0)) continue;
         assert.ok(e.x % UNIT === 0 || e.y % UNIT === 0, 'off the grid lines');
         assert.ok(world.maze.isOpen(tileX(e), tileY(e)), `in a wall at ${e.x},${e.y}`);
       }
@@ -173,8 +160,8 @@ test('hostile input is ignored', () => {
 test('rooms: host controls, full rooms, host hand-over and leaving mid-round', () => {
   const inbox = [];
   const room = new Room({ code: 'TEST' });
-  const host = room.join('  Host\u0000\n name that is long ', (t) => inbox.push(JSON.parse(t)));
-  const guest = room.join('', () => {});
+  const host = room.join({ name: '  Host\u0000\n name that is long ' }, (t) => inbox.push(JSON.parse(t)));
+  const guest = room.join({}, () => {});
   assert.equal(room.members.get(host).name, 'Host name th');
   assert.equal(room.members.get(guest).name, 'Guest');
 
@@ -194,19 +181,19 @@ test('rooms: host controls, full rooms, host hand-over and leaving mid-round', (
   assert.equal(room.phase, 'over');
   assert.equal(room.members.get(guest).wins, 1);
 
-  for (let i = 0; i < 7; i++) assert.ok(room.join(`x${i}`, () => {}));
-  assert.equal(room.join('late', () => {}), 0);
+  for (let i = 0; i < 7; i++) assert.ok(room.join({ name: `x${i}` }, () => {}));
+  assert.equal(room.join({ name: 'late' }, () => {}), 0);
 });
 
 test('joining a public round takes over a bot; private rounds make you wait', () => {
   const room = new Room({ code: 'PUBL', isPublic: true });
   const inbox = [];
-  const ann = room.join('Ann', (t) => inbox.push(JSON.parse(t)));
+  const ann = room.join({ name: 'Ann' }, (t) => inbox.push(JSON.parse(t)));
   while (room.phase !== 'play') room.tick();
   for (let i = 0; i < 120; i++) room.tick();
   assert.equal(room.world.players.length, 5);
 
-  const ben = room.join('Ben', () => {});
+  const ben = room.join({ name: 'Ben' }, () => {});
   const seat = room.world.player(ben);
   assert.equal(room.world.players.length, 5, 'takes a seat instead of adding one');
   assert.deepEqual([seat.name, seat.bot, seat.lives > 1, seat.inv > 0], ['Ben', false, true, true]);
@@ -215,12 +202,12 @@ test('joining a public round takes over a bot; private rounds make you wait', ()
   room.tick();
   assert.ok(inbox.some((m) => m.t === 's' && m.e.some((e) => e[0] === 'joined' && e[2] === 'Ben')));
 
-  for (let i = 0; i < 3; i++) assert.ok(room.welcoming && room.join(`p${i}`, () => {}));
+  for (let i = 0; i < 3; i++) assert.ok(room.welcoming && room.join({ name: `p${i}` }, () => {}));
   assert.equal(room.welcoming, false, 'no bots left to replace');
 
   const hidden = new Room({ code: 'PRIV' });
-  hidden.join('Host', () => {});
+  hidden.join({ name: 'Host' }, () => {});
   hidden.startRound();
-  const late = hidden.join('Late', () => {});
+  const late = hidden.join({ name: 'Late' }, () => {});
   assert.equal(hidden.world.player(late), undefined);
 });

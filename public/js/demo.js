@@ -1,6 +1,6 @@
-import { TICK_RATE, UNIT, WU, OUT, NONE } from '../../shared/constants.js';
+import { TICK_RATE, UNIT, OUT, HATS } from '../../shared/constants.js';
 import { World } from '../../shared/world.js';
-import { wrapDelta } from '../../shared/actors.js';
+import { Trail } from './trail.js';
 
 const TICK_MS = 1000 / TICK_RATE;
 
@@ -9,15 +9,18 @@ export class Demo {
   constructor() {
     this.me = 0;
     this.owed = 0;
+    this.onEvent = () => {};
     this.#restart();
   }
 
   #restart() {
-    const players = [0, 1, 2, 3, 4, 5].map((i) => ({ id: i + 1, name: '', color: i, bot: true }));
+    const hats = Array.from({ length: HATS }, (_, i) => i).sort(() => Math.random() - 0.5);
+    const players = [0, 1, 2, 3, 4, 5].map((i) => ({ id: i + 1, name: '', color: i, hat: hats[i], bot: true }));
     this.world = new World({ seed: Math.floor(Math.random() * 2 ** 31), players });
     this.world.tick = this.world.start;
     this.info = new Map(players.map((p) => [p.id, p]));
-    this.trail = new Map();
+    this.trail = new Trail();
+    this.trail.remember(this);
     // Skip the shuffle at the start line.
     for (let i = 0; i < TICK_RATE * 8 && !this.world.over; i++) this.#advance();
   }
@@ -25,6 +28,8 @@ export class Demo {
   get maze() { return this.world.maze; }
   get players() { return this.world.players; }
   get bugs() { return this.world.bugs; }
+  get traps() { return this.world.traps; }
+  get event() { return this.world.event; }
   get glitch() { return this.world.glitch; }
   get tick() { return this.world.tick; }
   get start() { return this.world.start; }
@@ -34,17 +39,17 @@ export class Demo {
   }
 
   #advance() {
-    const all = [...this.world.players, ...this.world.bugs];
-    for (const e of all) this.trail.set(e, { x: e.x, y: e.y, face: this.trail.get(e)?.face ?? 1 });
+    this.trail.remember(this);
     this.world.step();
-    this.world.drain();
-    for (const e of all) if (e.d !== NONE) this.trail.get(e).face = e.d;
+    this.trail.remember({ players: [], bugs: this.bugs.filter((b) => !this.trail.marks.has(`b${b.id}`)) });
+    this.trail.turn(this);
+    return this.world.drain().events;
   }
 
   /** Returns true when a fresh maze has replaced the old one. */
   update(ms) {
     this.owed = Math.min(this.owed + ms, 250);
-    for (; this.owed >= TICK_MS; this.owed -= TICK_MS) this.#advance();
+    for (; this.owed >= TICK_MS; this.owed -= TICK_MS) for (const e of this.#advance()) this.onEvent(e);
     if (!this.world.over) return false;
     this.#restart();
     return true;
@@ -56,17 +61,10 @@ export class Demo {
     return rows.length ? rows[rows.length >> 1] : 0;
   }
 
-  #at(e) {
-    const t = this.trail.get(e) ?? { x: e.x, y: e.y, face: 1 };
-    const back = 1 - this.owed / TICK_MS;
-    const jumped = Math.abs(t.y - e.y) > UNIT;
-    return {
-      x: jumped ? e.x : (e.x + wrapDelta(e.x, t.x) * back + WU) % WU,
-      y: jumped ? e.y : e.y + (t.y - e.y) * back,
-      face: t.face,
-    };
+  get back() {
+    return 1 - Math.min(1, this.owed / TICK_MS);
   }
 
-  playerAt(p) { return this.#at(p); }
-  bugAt(b) { return this.#at(b); }
+  playerAt(p) { return this.trail.at(`p${p.id}`, p, this.back); }
+  bugAt(b) { return this.trail.at(`b${b.id}`, b, this.back); }
 }

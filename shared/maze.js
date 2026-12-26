@@ -1,10 +1,14 @@
-import { W, PITCH, CELL_COLS, DX, DY, LEFT, RIGHT } from './constants.js';
+import {
+  W, PITCH, CELL_COLS, DX, DY, LEFT, RIGHT, LEAP_ROWS,
+} from './constants.js';
 import { mulberry32 } from './rng.js';
 
 const OPEN = 1;
 const DOT = 2;
 const POWER = 4;
 const TUNNEL = 8;
+const KEY = 16;
+const PAD = 32;
 
 const WALL_PIECE = 0;
 const UNSET = -1;
@@ -27,7 +31,10 @@ export class Maze {
     this.cells = []; // cells[r][c] = piece id
     this.sizes = [0];
     this.lastTunnel = 0;
+    // The next coarse row to hold one of these.
     this.nextPower = 3;
+    this.nextKey = 3;
+    this.nextPad = 5;
   }
 
   ensure(y) {
@@ -50,6 +57,33 @@ export class Maze {
 
   hasPower(x, y) {
     return (this.#flags(x, y) & POWER) !== 0;
+  }
+
+  /** A mystery key: whoever takes it gets a random power. */
+  hasKey(x, y) {
+    return (this.#flags(x, y) & KEY) !== 0;
+  }
+
+  /** A launch pad: throws players up over the walls. */
+  hasPad(x, y) {
+    return (this.#flags(x, y) & PAD) !== 0;
+  }
+
+  /** Where a leap from this tile comes down: the nearest opening a few rows up. */
+  leapTarget(x, y) {
+    const row = Math.ceil((y + LEAP_ROWS) / PITCH) * PITCH;
+    for (let i = 0; i < W; i++) {
+      if (this.isOpen(x - i, row)) return [x - i, row];
+      if (this.isOpen(x + i, row)) return [x + i, row];
+    }
+    return [x, y]; // cannot happen: every corridor line has an opening
+  }
+
+  /** The wall piece that fills a coarse cell; 0 is the outer casing. */
+  pieceAt(c, r) {
+    if (c < 0 || r < 0 || c >= CELL_COLS) return WALL_PIECE;
+    this.ensure(r * PITCH);
+    return this.cells[r][c];
   }
 
   /** Rows where the maze wraps from one side to the other. */
@@ -149,9 +183,22 @@ export class Maze {
       }
     }
 
-    if (r >= this.nextPower && junctions.length) {
-      line[junctions[Math.floor(this.random() * junctions.length)]] = OPEN | POWER;
+    const place = (flag, spots) => {
+      const free = spots.filter((x) => !(line[x] & (POWER | KEY | PAD)));
+      if (free.length) line[free[Math.floor(this.random() * free.length)]] = OPEN | flag;
+    };
+    if (r >= this.nextPower) {
+      place(POWER, junctions);
       this.nextPower = r + 3 + Math.floor(this.random() * 4);
+    }
+    if (r >= this.nextKey) {
+      place(KEY, junctions);
+      if (this.random() < 0.4) place(KEY, junctions);
+      this.nextKey = r + 2 + Math.floor(this.random() * 3);
+    }
+    if (r >= this.nextPad) {
+      place(PAD, junctions.filter((x) => x > 0 && x < W - 1)); // never in a tunnel mouth
+      this.nextPad = r + 4 + Math.floor(this.random() * 4);
     }
     const sidesOpen = line[0] & OPEN && line[W - 1] & OPEN;
     if (sidesOpen && r - this.lastTunnel >= 3 && this.random() < 0.4) {

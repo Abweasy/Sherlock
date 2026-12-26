@@ -34,11 +34,11 @@ export function connectServer(join, { onMessage, onClose }) {
 }
 
 /** Run a whole room inside this tab: same rules, no server. */
-export function connectLocal({ name, bots }, { onMessage }) {
+export function connectLocal({ bots, ...join }, { onMessage }) {
   const room = new Room({ bots });
   let closed = false;
   const deliver = (text) => queueMicrotask(() => closed || onMessage(JSON.parse(text)));
-  const id = room.join(name, deliver);
+  const id = room.join(join, deliver);
   let last = performance.now();
   let owed = 0;
   const loop = setInterval(() => {

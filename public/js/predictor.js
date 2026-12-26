@@ -1,21 +1,24 @@
 // Client-side prediction for the whole maze, not just the local player.
 //
 // Each snapshot is a little old by the time it arrives. We rewind to it and
-// re-run the shared simulation up to "now", using the directions the local
-// player has pressed since. Everyone, bugs included, is therefore drawn where
-// they really are at the moment of the player's input, so a near miss on
-// screen is a near miss on the server too.
-import { TICK_RATE, UNIT, WU, W, NONE, ALIVE } from '../../shared/constants.js';
+// re-run the shared simulation up to "now", using what the local player has
+// pressed since. Everyone, bugs included, is therefore drawn where they really
+// are at the moment of the player's input, so a near miss on screen is a near
+// miss on the server too.
+import {
+  TICK_RATE, UNIT, W, NONE, ALIVE,
+} from '../../shared/constants.js';
 import { Maze } from '../../shared/maze.js';
-import { stepActors, tileX, tileY, wrapDelta } from '../../shared/actors.js';
+import { stepActors, tileX, tileY } from '../../shared/actors.js';
+import { selfPower } from '../../shared/powers.js';
 import { unpackBug, unpackPlayer } from '../../shared/protocol.js';
+import { Trail } from './trail.js';
 
 const TICK_MS = 1000 / TICK_RATE;
 const TARGET_LEAD = 2; // ticks our input should reach the server early
 const MAX_AHEAD = 24; // ticks; never extrapolate further than this
 const HISTORY = 128;
 const SMOOTH_MS = 90;
-const SNAP_DISTANCE = 4 * UNIT; // corrections this large are teleports
 const EAT_CONFIRM_TICKS = 45;
 
 export class Predictor {
@@ -29,14 +32,18 @@ export class Predictor {
     this.tick = 0;
     this.players = [];
     this.bugs = [];
+    this.traps = [];
+    this.event = null;
     this.glitch = -9 * UNIT;
     this.snap = null;
     this.want = NONE;
-    this.wants = new Int8Array(HISTORY).fill(NONE);
+    this.wants = new Int8Array(HISTORY).fill(NONE); // heading asked for at each tick
+    this.pressed = false;
+    this.presses = new Uint8Array(HISTORY); // special key pressed at each tick
     this.sent = null;
     this.owed = 0;
     this.nextSync = 0;
-    this.trail = new Map(); // entity key -> { px, py, ox, oy, face }
+    this.trail = new Trail();
     this.guesses = new Map(); // dots we think we ate -> tick to give up on
     this.onEat = () => {};
     this.frozen = false;
@@ -48,6 +55,11 @@ export class Predictor {
 
   steer(dir) {
     this.want = dir;
+  }
+
+  /** Press the special key. */
+  use() {
+    this.pressed = true;
   }
 
   /** Start of a new round's clock, or a snapshot to reconcile with. */
@@ -75,72 +87,45 @@ export class Predictor {
     if (ahead < 1) shift += TARGET_LEAD - ahead;
     else if (ahead > (this.me ? MAX_AHEAD : 6)) shift += TARGET_LEAD - ahead;
     if (!shift) return;
-    for (let t = this.tick + 1; t <= this.tick + shift; t++) this.wants[t % HISTORY] = this.want;
+    for (let t = this.tick + 1; t <= this.tick + shift; t++) {
+      this.wants[t % HISTORY] = this.want;
+      this.presses[t % HISTORY] = 0;
+    }
     this.tick += shift;
     // Wait for the effect to come back before correcting again.
     this.nextSync = this.tick + TICK_RATE;
   }
 
-  #entities() {
-    return [
-      ...this.players.map((p) => [`p${p.id}`, p]),
-      ...this.bugs.map((b) => [`b${b.id}`, b]),
-    ];
+  /** How much of the latest tick is still to come, from 1 to 0. */
+  get back() {
+    return 1 - Math.min(1, this.owed / TICK_MS);
   }
 
   #rebuild() {
-    const drawn = new Map();
-    for (const [key, e] of this.#entities()) drawn.set(key, this.#at(key, e));
-
+    const drawn = this.trail.freeze(this, this.back);
     const s = this.snap;
     this.players = s.p.map(unpackPlayer);
     this.bugs = s.b.map(unpackBug);
+    this.traps = s.tr.map(([id, x, y, by]) => ({ id, x, y, by }));
+    this.event = s.ev ? { kind: s.ev[0], from: s.ev[1], to: s.ev[2] } : null;
     const target = this.tick;
-    this.#remember();
+    this.trail.remember(this);
     for (this.tick = s.k; this.tick < target;) this.#advance();
     this.glitch = s.g + s.gv * (target - s.k);
-
-    const live = new Set();
-    for (const [key, e] of this.#entities()) {
-      live.add(key);
-      const t = this.trail.get(key);
-      const before = drawn.get(key);
-      if (!before) continue;
-      t.ox = 0;
-      t.oy = 0;
-      const now = this.#at(key, e);
-      const ox = wrapDelta(now.x, before.x);
-      const oy = before.y - now.y;
-      if (Math.abs(ox) + Math.abs(oy) < SNAP_DISTANCE) {
-        t.ox = ox;
-        t.oy = oy;
-      }
-    }
-    for (const key of this.trail.keys()) if (!live.has(key)) this.trail.delete(key);
-  }
-
-  #remember() {
-    for (const [key, e] of this.#entities()) {
-      const t = this.trail.get(key);
-      if (t) {
-        t.px = e.x;
-        t.py = e.y;
-      } else {
-        this.trail.set(key, { px: e.x, py: e.y, ox: 0, oy: 0, face: 1 });
-      }
-    }
+    this.trail.absorb(this, this.back, drawn);
   }
 
   /** One simulation step using the recorded input for that tick. */
   #advance() {
     this.tick++;
     const me = this.self;
-    if (me) me.w = this.wants[this.tick % HISTORY];
-    this.#remember();
-    stepActors(this);
-    for (const [key, e] of this.#entities()) {
-      if (e.d !== NONE) this.trail.get(key).face = e.d;
+    this.trail.remember(this);
+    if (me) {
+      me.w = this.wants[this.tick % HISTORY];
+      if (this.presses[this.tick % HISTORY] && this.tick > this.start) selfPower(this.maze, me);
     }
+    stepActors(this);
+    this.trail.turn(this);
   }
 
   /** Run local time forward. Call once per animation frame. */
@@ -150,17 +135,17 @@ export class Predictor {
     for (; this.owed >= TICK_MS; this.owed -= TICK_MS) {
       // Stop guessing if the server has gone quiet.
       if (this.tick - this.snap.k >= MAX_AHEAD + 6) continue;
-      this.wants[(this.tick + 1) % HISTORY] = this.want;
+      const next = this.tick + 1;
+      this.wants[next % HISTORY] = this.want;
+      this.presses[next % HISTORY] = this.pressed ? 1 : 0;
+      if (this.pressed && this.me) this.send({ t: 'use', k: next });
+      this.pressed = false;
       this.#advance();
       this.glitch += this.snap.gv;
       this.#sendInput();
       this.#guessDot();
     }
-    const keep = Math.exp(-ms / SMOOTH_MS);
-    for (const t of this.trail.values()) {
-      t.ox *= keep;
-      t.oy *= keep;
-    }
+    this.trail.fade(Math.exp(-ms / SMOOTH_MS));
   }
 
   #sendInput() {
@@ -174,7 +159,7 @@ export class Predictor {
   #guessDot() {
     for (const [i, giveUp] of this.guesses) if (this.tick > giveUp) this.guesses.delete(i);
     const me = this.self;
-    if (!me || me.st !== ALIVE || this.tick <= this.start) return;
+    if (!me || me.st !== ALIVE || me.air > 0 || this.tick <= this.start) return;
     const x = tileX(me);
     const y = tileY(me);
     const index = y * W + x;
@@ -187,24 +172,12 @@ export class Predictor {
     return this.eaten.has(index) || this.guesses.has(index);
   }
 
-  #at(key, e) {
-    const t = this.trail.get(key);
-    if (!t) return { x: e.x, y: e.y, face: 1 };
-    const back = 1 - Math.min(1, this.owed / TICK_MS);
-    const x = e.x + wrapDelta(e.x, t.px) * back + t.ox;
-    return {
-      x: ((x % WU) + WU) % WU,
-      y: e.y + (t.py - e.y) * back + t.oy,
-      face: t.face,
-    };
-  }
-
   /** Where to draw things right now, in units. */
   playerAt(p) {
-    return this.#at(`p${p.id}`, p);
+    return this.trail.at(`p${p.id}`, p, this.back);
   }
 
   bugAt(b) {
-    return this.#at(`b${b.id}`, b);
+    return this.trail.at(`b${b.id}`, b, this.back);
   }
 }
