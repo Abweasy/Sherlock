@@ -120,3 +120,27 @@ test('only public and shared files are served', async () => {
     await server.close();
   }
 });
+
+test('text travels compressed, and unchanged files are not sent again', async () => {
+  const server = await startServer();
+  const ask = (path, headers) => fetch(`http://localhost:${server.port}${path}`, { headers });
+  const three = '/vendor/three/three.core.min.js';
+  try {
+    const [zipped, plain, font] = await Promise.all([
+      ask(three, { 'accept-encoding': 'gzip' }),
+      ask(three, { 'accept-encoding': 'identity' }),
+      ask('/fonts/jersey-25.woff2', { 'accept-encoding': 'gzip' }),
+    ]);
+    assert.equal(zipped.headers.get('content-encoding'), 'gzip');
+    assert.equal(plain.headers.get('content-encoding'), null);
+    assert.equal(font.headers.get('content-encoding'), null, 'already compressed');
+    const sizes = [zipped, plain].map((r) => Number(r.headers.get('content-length')));
+    assert.ok(sizes[0] < sizes[1] / 2, `${sizes}`);
+    assert.equal(await zipped.text(), await plain.text());
+
+    const again = await ask(three, { 'accept-encoding': 'gzip', 'if-none-match': zipped.headers.get('etag') });
+    assert.equal(again.status, 304);
+  } finally {
+    await server.close();
+  }
+});

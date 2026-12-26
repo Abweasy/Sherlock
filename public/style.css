@@ -588,6 +588,11 @@ body[data-screen='home'] #corner { right: max(14px, env(safe-area-inset-right));
   kbd { display: none; }
 }
 
+/* Room for the panel beside them. */
+@media (max-width: 1060px) and (min-width: 861px) {
+  body:is([data-screen='lobby'], [data-screen='over']) #menu { flex-direction: column; }
+}
+
 /* ---- phones ---- */
 
 @media (max-width: 860px) {

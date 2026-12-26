@@ -21,6 +21,8 @@ export function listen(surface, active, on) {
     if (e.code === 'KeyM' && !e.repeat) return on.mute();
     if (e.code === 'Escape' && !e.repeat) return on.menu();
     if (!active()) return;
+    // Someone tabbing through the page can still press what they land on.
+    if ((e.code === 'Space' || e.code === 'Enter') && e.target.closest?.('button')) return;
     const digit = /^(?:Digit|Numpad)([1-9])$/.exec(e.code);
     if (e.code in KEYS) on.steer(KEYS[e.code]);
     else if (e.repeat && (e.code === 'Space' || USE.includes(e.code))) { /* one press, one shot */ }

@@ -1,8 +1,8 @@
 # OVERRUN
 
-An online multiplayer maze chase for up to eight players, in the spirit of the
-endless arcade mazes. Climb, eat, dodge the bugs, and stay above the glitch that
-swallows everything below. Last one running wins.
+An online multiplayer maze chase in 3D, for up to eight players. You are a hungry
+keycap inside an old beige computer. Climb the endless maze, eat, dodge the bugs,
+and stay above the glitch that swallows everything below. Last one running wins.
 
 ## Run it
 
@@ -19,19 +19,47 @@ yourself or friends. **Practice vs bots** runs entirely in the browser.
 
 ## How it plays
 
-- **Move** with arrow keys, WASD or swipes. Turns can be pressed early.
-- You have three lives. A bug, the glitch or a powered-up rival costs one.
-- **Dots** score points. Eighty of them charge your **pulse** (space, or the
-  button), which clears bugs and freezes rivals within five tiles.
-- **Power chips** give six seconds of squashing bugs and rivals.
-- The glitch keeps accelerating, and a runaway leader drags it up faster.
+| | Keyboard | Touch |
+| --- | --- | --- |
+| Move | Arrow keys or WASD | Swipe |
+| Pulse | Space | Pulse button |
+| Special key | E or Enter | Key button |
+| Say something | 1 to 4 | Say button |
 
-| Bug | Behaviour |
+Gamepads work too. Turns can be pressed early.
+
+- You have three lives. A bug, the glitch or a powered-up rival costs one.
+- **Dots** score points, and eating without a gap multiplies them by up to five.
+  Eighty charge your **pulse**, which clears bugs and freezes rivals nearby.
+- **Power chips** give six seconds of biting bugs and rivals back.
+- **Launch pads** throw you over the walls. Land on things to flatten them.
+- **Mystery keys** hold a random special key, and better ones the further behind
+  you are. A streak of 50 dots earns one as well.
+- The glitch keeps accelerating, and a runaway leader drags it up faster.
+- Every so often something happens to everyone: an overclock, a blackout, a gold
+  rush, a swarm, or a free key.
+- **Out already?** Drop bugs on whoever is left.
+- Rounds end with a podium and awards, and playing well unlocks hats.
+
+| Special key | |
 | --- | --- |
-| Hunter (red) | Chases the nearest player, with the odd distraction |
-| Dropper (amber) | Heads down whenever it can |
-| Lurker (violet) | Sleeps until someone crosses its line of sight, then charges |
-| Drifter (green) | Wanders at random |
+| Del | Delete ray: zaps everything straight ahead |
+| Esc | Leap over the walls |
+| Shift | Four seconds of speed |
+| Tab | Swap places with whoever is in front |
+| Undo | Takes back the next hit |
+| Ins | Fills every rival's screen with pop-ups |
+| Break | A trap that freezes whoever runs over it |
+| All | Grabs every dot around you |
+
+| Bug | |
+| --- | --- |
+| Hunter | Chases the nearest player, with the odd distraction |
+| Dropper | Heads down whenever it can |
+| Lurker | Sleeps until someone crosses its line of sight, then charges |
+| Drifter | Wanders at random |
+| Centipede | Long, and every part of it bites |
+| Cricket | Jumps over walls onto the red target |
 
 **Play online** puts you in the busiest public room, taking over a bot if a round
 is under way. **Private room** gives you a code and a link to share.
@@ -39,24 +67,29 @@ is under way. **Private room** gives you a code and a link to share.
 ## How it works
 
 ```
-shared/   The whole game: maze, movement, bugs, bots, rules, rooms. No I/O.
+shared/   The whole game: maze, movement, bugs, bots, powers, rules, rooms. No I/O.
 server/   HTTP files + WebSockets around shared/room.js, 30 ticks a second.
-public/   Browser client: prediction, canvas drawing, sound, menus. No build step.
-test/     node:test suites for all three.
+public/   Browser client. No build step.
+  js/         Prediction, controls, menus, sound and music.
+  js/scene/   Everything 3D. All models are built in code; there are no asset files.
+  vendor/     three.js.
+test/     node:test suites for shared/, the predictor and the server.
 ```
 
-- **The server decides everything.** Clients only send the direction they want
-  and pulse requests, so there is no position or score to cheat with.
+- **The server decides everything.** Clients only send what they want to do, so
+  there is no position or score to cheat with.
 - **The client predicts everything.** `public/js/predictor.js` rewinds to each
   snapshot and re-runs the shared simulation up to the present, for bugs and
   rivals as well as you. That is why positions are integers and bug "randomness"
   is a hash: both sides must compute the same thing.
 - **The maze is a seed.** Only eaten dots are sent, never the layout.
+- **The graphics adapt.** The page lowers resolution and shadows when a device
+  cannot keep up. Add `?q=0`, `?q=1` or `?q=2` to the page URL to fix the level.
 
 Add `?lag=150` to the page URL to feel the game with 150 ms of extra round trip.
 
-Balance knobs live at the top of `shared/constants.js`, `shared/world.js` and
-`shared/actors.js`.
+Balance knobs live at the top of `shared/constants.js`, `shared/world.js`,
+`shared/powers.js` and `shared/actors.js`.
 
 ## Put it online
 
@@ -67,5 +100,7 @@ Rooms live in memory, so run a single instance; a restart ends rounds in progres
 
 ## Credits
 
-The [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) font is used under the
-SIL Open Font License (`public/fonts/OFL.txt`).
+- [three.js](https://threejs.org), MIT license (`public/vendor/three/LICENSE.txt`)
+- [Pixelify Sans](https://github.com/eifetx/Pixelify-Sans) and
+  [Jersey 25](https://github.com/scfried/soft-type-jersey), SIL Open Font License
+  (`public/fonts/`)

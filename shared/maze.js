@@ -12,6 +12,7 @@ const PAD = 32;
 
 const WALL_PIECE = 0;
 const UNSET = -1;
+const UNKNOWN = 255;
 const PIECE_SIZES = [2, 3, 3, 4, 4, 5];
 
 /**
@@ -27,6 +28,7 @@ export class Maze {
   constructor(seed) {
     this.seed = seed >>> 0;
     this.rows = []; // rows[y] = Uint8Array(W) of flags
+    this.ways = []; // ways[y] = Uint8Array(W) of exits, filled in when asked for
     this.random = mulberry32(this.seed);
     this.cells = []; // cells[r][c] = piece id
     this.sizes = [0];
@@ -95,6 +97,18 @@ export class Maze {
     if (dir < 0) return false;
     if ((dir === LEFT && x === 0) || (dir === RIGHT && x === W - 1)) return this.isTunnel(y);
     return this.isOpen(x + DX[dir], y + DY[dir]);
+  }
+
+  /** Every way out of a tile, as a bit for each direction. */
+  exits(x, y) {
+    while (this.ways.length <= y) this.ways.push(new Uint8Array(W).fill(UNKNOWN));
+    const row = this.ways[y];
+    if (row[x] === UNKNOWN) {
+      let bits = 0;
+      for (let dir = 0; dir < 4; dir++) if (this.canGo(x, y, dir)) bits |= 1 << dir;
+      row[x] = bits;
+    }
+    return row[x];
   }
 
   #cell(c, r) {

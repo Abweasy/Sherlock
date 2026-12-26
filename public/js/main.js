@@ -43,6 +43,7 @@ const events = new Events({
 const panels = new Panels(studio);
 
 let watched = 0; // whom we follow once we are out
+let invited = ''; // the room in the link that brought us here
 let finale = 0;
 
 /* ---- screens ---- */
@@ -77,6 +78,12 @@ function clearStage(intro = false) {
 
 function goHome(message = '') {
   app.connection?.close();
+  // Leave the way back in the code box, and the big button free for new games.
+  const { room, offline } = app;
+  const back = room && !room.pub && !offline ? room.code : invited;
+  if (back) $('code').value = back;
+  invited = '';
+  setText($('play'), 'Play online');
   Object.assign(app, { connection: null, room: null, results: null, me: 0 });
   startDemo();
   setRoomInUrl('');
@@ -224,7 +231,9 @@ function followed() {
   const { players, self } = app.scene;
   if (self && self.st !== OUT) return self;
   const running = players.filter((p) => p.st !== OUT).sort((a, b) => b.y - a.y);
-  return running.find((p) => p.id === watched) ?? running[0] ?? self ?? players[0];
+  const target = running.find((p) => p.id === watched) ?? running[0] ?? self ?? players[0];
+  watched = target.id; // stay with them, even when the lead changes hands
+  return target;
 }
 
 /** Once out, left and right switch between the players still running. */
@@ -388,7 +397,6 @@ press($('menu-open'), actions.menu);
 
 $('join').addEventListener('submit', (e) => {
   e.preventDefault();
-  const invited = $('play').dataset.code;
   if (invited) join('code', invited);
   else join('quick');
 });
@@ -420,14 +428,14 @@ $('share').addEventListener('click', async () => {
   setTimeout(() => setText($('share'), 'Copy invite link'), 2500);
 });
 for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, wakeAudio);
+// After a mouse click, hand the keyboard back to the game.
+$('corner').addEventListener('click', (e) => e.detail && playing() && document.activeElement?.blur());
 
 $('name').value = store.get('name');
 paintToggles();
-const invite = cleanCode(new URLSearchParams(location.search).get('room'));
-if (invite.length === 4) {
-  $('play').dataset.code = invite;
-  setText($('play'), `Join room ${invite}`);
-}
+invited = cleanCode(new URLSearchParams(location.search).get('room'));
+if (invited.length === 4) setText($('play'), `Join room ${invited}`);
+else invited = '';
 startDemo();
 await Promise.race([
   Promise.all([view.warm(), studio.warm()]),

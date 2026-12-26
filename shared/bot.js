@@ -12,34 +12,44 @@ const ABOVE = 14;
 const ROWS = BELOW + ABOVE + 1;
 const FAR = 99;
 
+// This is most of what a busy server does, so every search works in the same memory.
+const queue = [];
+const danger = new Int16Array(W * ROWS); // steps the nearest threat needs to get here
+const reach = new Int16Array(W * ROWS); // steps the bot itself needs
+const first = new Int8Array(W * ROWS); // the way it sets off to get here
+const loot = new Float32Array(W * ROWS); // what it picks up along the way
+
 const wrap = (x) => (x + W) % W;
 
-function flood(maze, y0, sources, limit, visit) {
-  const dist = new Int16Array(W * ROWS).fill(FAR);
-  const queue = [];
+/** Fill `dist` with the steps from the nearest source, up to `limit`. */
+function flood(dist, maze, y0, sources, limit, visit) {
+  dist.fill(FAR);
+  let end = 0;
   for (const [x, y, d] of sources) {
     const i = (y - y0) * W + x;
     if (y < y0 || y >= y0 + ROWS || dist[i] <= d) continue;
     dist[i] = d;
-    queue.push([x, y]);
+    queue[end++] = i;
   }
-  for (let head = 0; head < queue.length; head++) {
-    const [x, y] = queue[head];
-    const d = dist[(y - y0) * W + x];
+  for (let head = 0; head < end; head++) {
+    const i = queue[head];
+    const d = dist[i];
     if (d >= limit) continue;
+    const x = i % W;
+    const y = y0 + (i - x) / W;
+    const exits = maze.exits(x, y);
     for (let dir = 0; dir < 4; dir++) {
-      if (!maze.canGo(x, y, dir)) continue;
+      if (!(exits & (1 << dir))) continue;
       const nx = wrap(x + DX[dir]);
       const ny = y + DY[dir];
       if (ny < y0 || ny >= y0 + ROWS) continue;
       const j = (ny - y0) * W + nx;
       if (dist[j] <= d + 1) continue;
-      if (visit && !visit(nx, ny, j, d + 1, dir, (y - y0) * W + x)) continue;
+      if (visit && !visit(nx, ny, j, d + 1, dir, i)) continue;
       dist[j] = d + 1;
-      queue.push([nx, ny]);
+      queue[end++] = j;
     }
   }
-  return dist;
 }
 
 function threats(world, me, y0) {
@@ -78,11 +88,10 @@ function chooseDir(world, me) {
   const y = tileY(me);
   const y0 = y - BELOW;
   const powered = me.pow > 25;
-  const danger = powered || me.inv > 25
-    ? new Int16Array(W * ROWS).fill(FAR)
-    : flood(maze, y0, threats(world, me, y0), 12);
+  if (powered || me.inv > 25) danger.fill(FAR);
+  else flood(danger, maze, y0, threats(world, me, y0), 12);
 
-  const prey = new Map();
+  const prey = powered ? new Map() : null;
   if (powered) {
     for (const b of world.bugs) prey.set((tileY(b) - y0) * W + tileX(b), 14);
     for (const p of world.players) {
@@ -97,20 +106,20 @@ function chooseDir(world, me) {
   const climb = margin < 12 ? 4 : margin < 20 ? 1.6 : margin < 32 ? 0.7 : 0.1;
 
   const start = (y - y0) * W + x;
-  const first = new Int8Array(W * ROWS).fill(NONE);
-  const loot = new Float32Array(W * ROWS);
+  first.fill(NONE);
+  loot.fill(0);
   let best = NONE;
   let bestValue = -Infinity;
-  flood(maze, y0, [[x, y, 0]], 18, (nx, ny, j, d, dir, from) => {
+  flood(reach, maze, y0, [[x, y, 0]], 18, (nx, ny, j, d, dir, from) => {
     if (danger[j] <= d * 0.8 + 1.5) return false;
     if (ny * UNIT < world.glitch + 2 * UNIT) return false;
     first[j] = from === start ? dir : first[from];
-    const fresh = !world.eaten.has(ny * W + nx);
-    loot[j] = loot[from] + (prey.get(j) || 0);
-    if (fresh && maze.hasDot(nx, ny)) loot[j] += 1;
-    if (fresh && maze.hasPower(nx, ny)) loot[j] += 12;
-    if (fresh && maze.hasKey(nx, ny)) loot[j] += me.item ? 1 : 9;
-    if (maze.hasPad(nx, ny)) loot[j] += margin < 16 ? 10 : 3;
+    let gain = loot[from] + (prey?.get(j) || 0);
+    if (maze.hasDot(nx, ny)) gain += world.eaten.has(ny * W + nx) ? 0 : 1;
+    else if (maze.hasPower(nx, ny)) gain += world.eaten.has(ny * W + nx) ? 0 : 12;
+    else if (maze.hasKey(nx, ny)) gain += world.eaten.has(ny * W + nx) ? 0 : me.item ? 1 : 9;
+    else if (maze.hasPad(nx, ny)) gain += margin < 16 ? 10 : 3;
+    loot[j] = gain;
     let value = loot[j] + (ny - y) * climb - d * 0.45;
     if (first[j] === me.d) value += 1.5; // avoid dithering
     if (value > bestValue) {
