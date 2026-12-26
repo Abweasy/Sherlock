@@ -1,0 +1,43 @@
+// What the page is doing right now, shared by everything that draws it.
+import { Predictor } from './predictor.js';
+
+export const app = {
+  scene: null, // a Predictor during a round, otherwise the title screen's Demo
+  connection: null,
+  offline: false,
+  me: 0, // our id in the current room
+  room: null, // latest 'room' message
+  results: null, // latest 'over' message
+};
+export const playing = () => app.scene instanceof Predictor;
+
+export const $ = (id) => document.getElementById(id);
+
+export function setText(element, value) {
+  const text = String(value);
+  if (element.textContent !== text) element.textContent = text;
+}
+
+export function make(tag, className = '', text = '') {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text) element.textContent = text;
+  return element;
+}
+
+const memory = new Map(); // for browsers that refuse to store anything
+export const store = {
+  get(key) {
+    try {
+      return localStorage.getItem(`overrun.${key}`) ?? memory.get(key) ?? '';
+    } catch {
+      return memory.get(key) ?? '';
+    }
+  },
+  set(key, value) {
+    memory.set(key, String(value));
+    try {
+      localStorage.setItem(`overrun.${key}`, value);
+    } catch { /* private browsing */ }
+  },
+};

@@ -4,8 +4,9 @@ import { World } from '../shared/world.js';
 import { Room } from '../shared/room.js';
 import { tileX, tileY } from '../shared/actors.js';
 import {
-  UNIT, WU, UP, DOWN, LEFT, RIGHT, NONE, ALIVE, DEAD, OUT, CRAWLER, PULSE_COST, START_LIVES,
+  UNIT, WU, UP, DOWN, LEFT, RIGHT, NONE, ALIVE, DEAD, OUT, CRAWLER, PULSE_COST, START_LIVES, TICK_RATE,
 } from '../shared/constants.js';
+import { mulberry32 } from '../shared/rng.js';
 import { bugOn, kinds, roster, running } from './helpers.js';
 
 test('bot rounds finish, and nobody leaves the corridors except in the air', () => {
@@ -210,4 +211,25 @@ test('joining a public round takes over a bot; private rounds make you wait', ()
   hidden.startRound();
   const late = hidden.join({ name: 'Late' }, () => {});
   assert.equal(hidden.world.player(late), undefined);
+});
+
+test('once every person is out, the bots play on until the people skip ahead', () => {
+  for (const [skips, expected] of [[true, 2], [false, 25]]) {
+    const seen = [];
+    const room = new Room({ bots: 3, random: mulberry32(9) });
+    const id = room.join({ name: 'Ann' }, (text) => seen.push(JSON.parse(text)));
+    room.message(id, { t: 'start' });
+    while (room.world.tick <= room.world.start) room.tick();
+    // Make the bots safe, so that only the person decides when it ends.
+    for (const p of room.world.players) p.lives = p.id === id ? 1 : 99;
+    room.world.hurt(room.world.player(id), 'glitch', 0);
+    assert.equal(room.world.player(id).st, OUT);
+    if (skips) room.message(id, { t: 'skip' });
+    const from = room.world.tick;
+    while (room.phase === 'play' && room.world.tick < from + 40 * TICK_RATE) room.tick();
+    assert.equal(room.phase, 'over');
+    const waited = (room.world.tick - from) / TICK_RATE;
+    assert.ok(Math.abs(waited - expected) < 0.2, `${waited} s`);
+    assert.equal(seen.at(-1).phase ?? seen.at(-2).t, 'over');
+  }
 });

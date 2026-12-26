@@ -11,6 +11,7 @@ const PUBLIC_FILL = 5; // public rounds are topped up with bots to this many
 const LOBBY_TICKS = seconds(5);
 const RESULT_TICKS = seconds(11);
 const EMOTE_GAP = seconds(0.6);
+const LINGER = [seconds(2), seconds(25)]; // how long bots play on without people, at least and at most
 const BOT_NAMES = ['Ada', 'Turing', 'Hopper', 'Knuth', 'Lovelace', 'Dijkstra', 'Hamilton', 'Babbage'];
 
 /**
@@ -61,7 +62,9 @@ export class Room {
     while (used.has(color)) color = (color + 1) % MAX_PLAYERS;
     const id = seat?.id ?? this.nextId++;
     if (seat) this.world.takeSeat(seat, { name, color, hat });
-    this.members.set(id, { id, name, color, hat, wins: 0, quietUntil: 0, send });
+    this.members.set(id, {
+      id, name, color, hat, wins: 0, quietUntil: 0, skip: false, send,
+    });
     send(JSON.stringify({ t: 'welcome', id, code: this.code, pub: this.isPublic }));
     if (this.world) {
       send(this.#roundMessage());
@@ -103,6 +106,10 @@ export class Room {
         if (this.clock < member.quietUntil) return;
         member.quietUntil = this.clock + EMOTE_GAP;
         this.#broadcast(JSON.stringify({ t: 'say', id, n: msg.n }));
+        break;
+      case 'skip':
+        // Out, and done with watching the bots.
+        member.skip = true;
         break;
       case 'hat':
         // Between rounds only: nobody changes their head mid-chase.
@@ -149,6 +156,7 @@ export class Room {
     this.world = new World({ seed: Math.floor(this.random() * 2 ** 31), players });
     this.phase = 'play';
     this.humansGone = 0;
+    for (const m of this.members.values()) m.skip = false;
     this.#broadcast(this.#roundMessage());
     this.#broadcast(this.#snapshotMessage(this.world.drain()));
     this.#announce();
@@ -157,10 +165,11 @@ export class Room {
   #tickRound() {
     const { world } = this;
     world.step();
-    // Nobody wants to watch bots play out the rest of the round.
+    // Once only bots are left, people may haunt them for a while or move on.
     const humans = world.players.filter((p) => !p.bot);
     if (humans.length && humans.every((p) => p.st === OUT)) this.humansGone++;
-    const done = world.over || this.humansGone > 2 * TICK_RATE;
+    const bored = [...this.members.values()].every((m) => m.skip);
+    const done = world.over || this.humansGone > LINGER[bored ? 0 : 1];
     if (done || world.tick % SNAPSHOT_EVERY === 0) {
       this.#broadcast(this.#snapshotMessage(world.drain()));
     }

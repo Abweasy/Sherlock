@@ -396,6 +396,6 @@ export const letterKey = memo((color, letter) => {
   const { top } = colorsOf(color);
   const k = new Kit();
   k.add(keycap(1, 0.6), top, { rough: 0.28 });
-  const pale = color % 8 === 6;
-  return k.add(relief(glyph(letter), 0.5, 0.08), pale ? '#3a3442' : '#fffdf4', { at: [0, 0.57, 0], rough: 0.4, glow: 0.05 });
+  k.add(relief(glyph(letter), 0.52, 0.06, 0.035), '#2a1f1a', { at: [0, 0.57, 0], rough: 0.5 });
+  return k.add(relief(glyph(letter), 0.52, 0.1), '#fffdf4', { at: [0, 0.57, 0], rough: 0.4, glow: 0.12 });
 });

@@ -73,8 +73,23 @@ export class View {
         }`),
     );
     this.record.position.set(MIDDLE, 0.04, 0);
+    // Where a player who is out is about to drop a bug.
+    this.aim = new THREE.Mesh(
+      new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2),
+      glowMaterial(/* glsl */`
+        uniform vec3 uTone;
+        void main() {
+          vec2 p = abs(vAt - 0.5) * 2.0;
+          float edge = max(p.x, p.y);
+          float corner = step(0.45, min(p.x, p.y)) * step(0.72, edge) * step(edge, 0.92);
+          float dot = 1.0 - smoothstep(0.1, 0.16, length(p));
+          gl_FragColor = vec4(uTone * (corner + dot) * (1.4 + 0.5 * sin(uTime * 9.0)), 1.0);
+        }`, { uTone: { value: new THREE.Color() } }),
+    );
+    this.aim.visible = false;
     this.scene.add(
-      this.board.group, this.glitch.group, this.pickups.group, this.swarm.group, this.effects.group, this.crown, this.record,
+      this.board.group, this.glitch.group, this.pickups.group, this.swarm.group, this.effects.group, this.crown,
+      this.record, this.aim,
     );
 
     const forced = Number(new URLSearchParams(location.search).get('q') || NaN);
@@ -95,9 +110,26 @@ export class View {
     this.resize();
   }
 
+  /** Get every shader ready now, so that nothing stutters when it first appears. */
+  async warm() {
+    const model = new Avatar(this.scene);
+    model.dress({ color: 0, name: 'A', hat: 1 });
+    await this.renderer.compileAsync(this.scene, this.camera);
+    model.remove();
+  }
+
+  /** Mark a tile, or nothing. */
+  aimAt(tile, color = '#ffffff') {
+    this.aim.visible = !!tile;
+    if (!tile) return;
+    this.aim.position.set(tile[0], 0.08, -tile[1]);
+    this.aim.material.uniforms.uTone.value.set(color);
+  }
+
   /** Forget the last maze. */
   reset({ intro = false } = {}) {
     this.at = null; // where the camera is looking: { x, row }
+    this.aim.visible = false;
     this.intro = intro ? INTRO_SECONDS : 0;
     for (const avatar of this.avatars.values()) avatar.remove();
     this.avatars.clear();

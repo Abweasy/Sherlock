@@ -9,7 +9,7 @@ export class Demo {
   constructor() {
     this.me = 0;
     this.owed = 0;
-    this.onEvent = () => {};
+    this.onStep = () => {}; // told what happened: { events, dots }
     this.#restart();
   }
 
@@ -43,13 +43,13 @@ export class Demo {
     this.world.step();
     this.trail.remember({ players: [], bugs: this.bugs.filter((b) => !this.trail.marks.has(`b${b.id}`)) });
     this.trail.turn(this);
-    return this.world.drain().events;
+    return this.world.drain();
   }
 
   /** Returns true when a fresh maze has replaced the old one. */
   update(ms) {
     this.owed = Math.min(this.owed + ms, 250);
-    for (; this.owed >= TICK_MS; this.owed -= TICK_MS) for (const e of this.#advance()) this.onEvent(e);
+    for (; this.owed >= TICK_MS; this.owed -= TICK_MS) this.onStep(this.#advance());
     if (!this.world.over) return false;
     this.#restart();
     return true;

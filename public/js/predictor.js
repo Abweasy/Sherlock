@@ -165,7 +165,7 @@ export class Predictor {
     const index = y * W + x;
     if (this.eaten.has(index) || this.guesses.has(index) || !this.maze.hasDot(x, y)) return;
     this.guesses.set(index, this.tick + EAT_CONFIRM_TICKS);
-    this.onEat();
+    this.onEat(x, y, me.str);
   }
 
   isEaten(index) {

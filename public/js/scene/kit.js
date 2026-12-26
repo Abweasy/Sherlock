@@ -106,15 +106,15 @@ export function rod(points, from, to = from, sides = 6, steps = 10) {
   return g;
 }
 
-/** Pixel art pushed out into blocks. Lies flat, reading from above. */
-export function relief(rows, size, height) {
+/** Pixel art pushed out into blocks. Lies flat, reading from above. `grow` fattens it. */
+export function relief(rows, size, height, grow = 0) {
   const across = rows[0].length;
   const step = size / Math.max(across, rows.length);
   const list = [];
   rows.forEach((row, j) => {
     for (const run of row.matchAll(/[^ .]+/g)) {
       const w = run[0].length * step;
-      list.push(new THREE.BoxGeometry(w, height, step).translate(
+      list.push(new THREE.BoxGeometry(w + grow * 2, height, step + grow * 2).translate(
         (run.index - across / 2) * step + w / 2, height / 2, (j + 0.5 - rows.length / 2) * step,
       ));
     }

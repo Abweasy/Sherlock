@@ -30,16 +30,15 @@ export class Pickups {
     this.traps = many(cast.trap(), 24);
     this.shine = many(
       new THREE.CylinderGeometry(0.5, 0.36, 1, 20, 1, true).translate(0, 0.5, 0),
+      64,
       glowMaterial(/* glsl */`
         void main() {
           float band = 0.7 + 0.3 * sin(vAt.y * 18.0 - uTime * 5.0);
           vec3 tone = mix(vec3(1.0, 0.72, 0.15), vec3(1.0, 0.95, 0.6), vAt.y);
           gl_FragColor = vec4(tone * pow(1.0 - vAt.y, 2.0) * band * 0.55, 1.0);
         }`, {}, { side: THREE.DoubleSide }),
-      64,
-      undefined,
+      false,
     );
-    this.shine.castShadow = false;
     this.rings = many(new THREE.RingGeometry(0.42, 0.5, 28).rotateX(-Math.PI / 2), 24, new THREE.MeshBasicMaterial(), false);
     this.rings.setColorAt(0, new THREE.Color());
     this.color = new THREE.Color();

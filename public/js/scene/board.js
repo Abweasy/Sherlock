@@ -542,8 +542,8 @@ export class Board {
         this.stamper.stamp(parts.portal(), W + 0.02, 0, -y, -PI / 2);
       } else if (y % 10 === 0) {
         [...String(y)].forEach((n, i, all) => {
-          this.stamper.stamp(digit(n), -1.62 + (i - (all.length - 1) / 2) * 0.42, WALL_TOP, -y);
-          this.stamper.stamp(digit(n), W + 0.62 + (i - (all.length - 1) / 2) * 0.42, WALL_TOP, -y);
+          this.stamper.stamp(digit(n), -2.4 + (i - (all.length - 1) / 2) * 0.42, WALL_TOP, -y);
+          this.stamper.stamp(digit(n), W + 1.4 + (i - (all.length - 1) / 2) * 0.42, WALL_TOP, -y);
         });
       }
     }
