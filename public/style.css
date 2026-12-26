@@ -149,7 +149,7 @@ h3 { margin: 18px 0 8px; font-size: 24px; }
 h1 { margin: 0 -10px 4px; line-height: 0; }
 #logo { width: 100%; aspect-ratio: 4.4; }
 #home .panel { padding: 16px 22px 14px; }
-.lead { margin-bottom: 12px; color: var(--soft); }
+.lead { margin-bottom: 12px; color: var(--soft); text-wrap: balance; }
 label { display: block; margin-bottom: 4px; font-weight: 600; font-size: 14px; }
 input {
   width: 100%;
@@ -596,7 +596,7 @@ body[data-screen='home'] #corner { right: max(14px, env(safe-area-inset-right));
 /* ---- phones ---- */
 
 @media (max-width: 860px) {
-  #home { top: auto; bottom: 22px; left: 50%; transform: translateX(-50%); }
+  #home { top: auto; bottom: max(22px, env(safe-area-inset-bottom)); left: 50%; transform: translateX(-50%); }
   #home .panel { padding: 12px 16px 10px; }
   .lead { margin-bottom: 8px; font-size: 15px; line-height: 1.35; }
   #who { grid-template-columns: 176px 1fr; gap: 12px; }
@@ -628,7 +628,7 @@ body[data-screen='home'] #corner { right: max(14px, env(safe-area-inset-right));
   #actions { left: 16px; right: 16px; justify-content: space-between; pointer-events: none; }
   #actions button { width: 96px; height: 96px; }
   #corner { left: 50%; transform: translateX(-50%); bottom: max(22px, env(safe-area-inset-bottom)); }
-  body[data-screen='home'] #corner { top: 14px; right: 12px; bottom: auto; left: auto; transform: none; }
+  body[data-screen='home'] #corner { top: max(14px, env(safe-area-inset-top)); right: 12px; bottom: auto; left: auto; transform: none; }
   body[data-screen='play'] #menu-open { display: block; }
   body[data-screen='play'] #menu { position: absolute; bottom: 60px; left: 50%; display: none; flex-direction: column; transform: translateX(-50%); }
   #corner.menu #menu { display: flex !important; }

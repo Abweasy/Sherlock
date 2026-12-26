@@ -114,7 +114,6 @@ function join(mode, code = '') {
   wakeAudio();
   const name = $('name').value;
   const hat = wornHat();
-  store.set('name', name);
   setText($('notice'), '');
   busy(true);
   app.offline = mode === 'practice';
@@ -432,6 +431,7 @@ for (const type of ['pointerdown', 'keydown']) window.addEventListener(type, wak
 $('corner').addEventListener('click', (e) => e.detail && playing() && document.activeElement?.blur());
 
 $('name').value = store.get('name');
+$('name').addEventListener('input', () => store.set('name', $('name').value));
 paintToggles();
 invited = cleanCode(new URLSearchParams(location.search).get('room'));
 if (invited.length === 4) setText($('play'), `Join room ${invited}`);

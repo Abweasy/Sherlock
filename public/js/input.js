@@ -60,12 +60,21 @@ export function listen(surface, active, on) {
   });
 }
 
+/** Every connected controller. An embedded page may not be allowed to ask. */
+function gamepads() {
+  try {
+    return navigator.getGamepads?.() ?? [];
+  } catch {
+    return [];
+  }
+}
+
 /** Game controllers have no events, so ask them once per frame. */
 export function padReader(active, on) {
   let steer = -1;
   const held = new Set();
   return () => {
-    for (const pad of navigator.getGamepads?.() ?? []) {
+    for (const pad of gamepads()) {
       if (!pad?.connected || pad.mapping !== 'standard') continue;
       const down = (n) => !!pad.buttons[n]?.pressed;
       const [x, y] = pad.axes;
