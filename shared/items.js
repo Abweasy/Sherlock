@@ -16,14 +16,14 @@ export const ALL = 8;
  */
 export const ITEMS = [
   null,
-  { cap: 'Del', name: 'Delete ray', text: 'Zaps everything straight ahead, rivals included.', first: 1, last: 3 },
-  { cap: 'Esc', name: 'Escape', text: 'Leap over the walls. Land on things to flatten them.', first: 0.5, last: 4 },
-  { cap: 'Shift', name: 'Turbo', text: 'Four seconds of serious speed.', first: 1, last: 3 },
-  { cap: 'Tab', name: 'Swap', text: 'Trade places with whoever is in front.', first: 0, last: 2 },
-  { cap: 'Undo', name: 'Shield', text: 'Takes back the next thing that would cost you a life.', first: 4, last: 1.5 },
-  { cap: 'Ins', name: 'Pop-ups', text: 'Fills every rival’s screen with junk windows.', first: 2, last: 2 },
-  { cap: 'Break', name: 'Trap', text: 'Leaves a breakpoint that freezes whoever runs over it.', first: 4, last: 1 },
-  { cap: 'All', name: 'Select all', text: 'Grabs every dot around you at once.', first: 2, last: 2 },
+  { name: 'Delete ray', text: 'Zaps everything straight ahead, rivals included.', first: 1, last: 3 },
+  { name: 'Leap', text: 'Jump over the walls. Land on things to flatten them.', first: 0.5, last: 4 },
+  { name: 'Turbo', text: 'Four seconds of serious speed.', first: 1, last: 3 },
+  { name: 'Swap', text: 'Trade places with whoever is in front.', first: 0, last: 2 },
+  { name: 'Shield', text: 'Takes back the next thing that would cost you a life.', first: 4, last: 1.5 },
+  { name: 'Pop-ups', text: 'Fills every rival’s screen with junk windows.', first: 2, last: 2 },
+  { name: 'Trap', text: 'Leaves a breakpoint that freezes whoever runs over it.', first: 4, last: 1 },
+  { name: 'Select all', text: 'Grabs every dot around you at once.', first: 2, last: 2 },
 ];
 
 /** `rank` runs from 0 (in front) to 1 (at the back). */

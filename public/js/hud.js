@@ -159,7 +159,7 @@ export class Hud {
       const button = $('item');
       button.classList.toggle('ready', self.item > 0);
       button.setAttribute('aria-label', self.item ? `Use ${ITEMS[self.item].name}` : 'No special key');
-      setText($('item-name'), self.item ? ITEMS[self.item].cap : '');
+      setText($('item-name'), self.item ? ITEMS[self.item].name : '');
       this.studio.icon($('item-icon'), ...PICTURES.item(self.item));
       if (fresh) {
         button.animate?.([{ transform: 'scale(1.5) rotate(-12deg)' }, { transform: 'scale(1)' }], { duration: 320, easing: 'ease-out' });

@@ -43,14 +43,14 @@ Gamepads work too. Turns can be pressed early.
 
 | Special key | |
 | --- | --- |
-| Del | Delete ray: zaps everything straight ahead |
-| Esc | Leap over the walls |
-| Shift | Four seconds of speed |
-| Tab | Swap places with whoever is in front |
-| Undo | Takes back the next hit |
-| Ins | Fills every rival's screen with pop-ups |
-| Break | A trap that freezes whoever runs over it |
-| All | Grabs every dot around you |
+| Delete ray | Zaps everything straight ahead |
+| Leap | Jumps over the walls |
+| Turbo | Four seconds of speed |
+| Swap | Trades places with whoever is in front |
+| Shield | Takes back the next hit |
+| Pop-ups | Fills every rival's screen with junk windows |
+| Trap | Freezes whoever runs over it |
+| Select all | Grabs every dot around you |
 
 | Bug | |
 | --- | --- |

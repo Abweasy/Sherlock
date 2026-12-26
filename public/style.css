@@ -442,6 +442,7 @@ input::placeholder { color: #8d8069; }
   background: var(--ink);
   color: #ffd93b;
   font-size: 17px;
+  white-space: nowrap;
   transform: translateX(-50%);
 }
 #item-name:empty { display: none; }

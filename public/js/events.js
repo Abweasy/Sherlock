@@ -181,7 +181,7 @@ const HAPPENED = {
     this.fx.burst(x, y, [ITEM_COLORS[item], '#ffffff', '#ffb81c'], 16, { speed: 3, up: 7 });
     this.bump(id, 0.25);
     this.sound('got', x, y);
-    if (id !== app.me) this.words(x, y, ITEMS[item].cap, ITEM_COLORS[item]);
+    if (id !== app.me) this.words(x, y, ITEMS[item].name, ITEM_COLORS[item]);
   },
   spare(id, ux, uy) {
     this.words(ux / UNIT, uy / UNIT, '+100', '#ffd93b');
