@@ -4,15 +4,15 @@ import {
   OVERCLOCK, BLACKOUT, GOLD_RUSH, SWARM, KEY_DROP,
 } from './constants.js';
 
-const WARNING = seconds(2.5); // between the announcement and the thing itself
+export const WARNING = seconds(3); // between the announcement and the thing itself
 const LASTS = {
   [OVERCLOCK]: seconds(8),
   [BLACKOUT]: seconds(9),
-  [GOLD_RUSH]: seconds(8),
+  [GOLD_RUSH]: seconds(9),
   [SWARM]: seconds(5),
   [KEY_DROP]: seconds(1.5),
 };
-export const FIRST_EVENT = seconds(18); // after the start
+export const FIRST_EVENT = seconds(28); // after the start
 const SWARM_AHEAD = 5 * PITCH; // rows above the leader
 
 function rain(world) {
@@ -27,7 +27,7 @@ export function stepHappenings(world) {
   const { tick } = world;
   if (world.event && tick >= world.event.to) {
     world.event = null;
-    world.nextEvent = tick + seconds(11 + world.random() * 8);
+    world.nextEvent = tick + seconds(20 + world.random() * 12);
   }
   if (!world.event && tick >= world.nextEvent) {
     const kinds = EVENT_KINDS.filter((k) => k !== world.lastEvent);

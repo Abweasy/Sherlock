@@ -2,28 +2,30 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { World } from '../shared/world.js';
 import { Room } from '../shared/room.js';
-import { tileX, tileY } from '../shared/actors.js';
+import { holeAround, tileX, tileY } from '../shared/actors.js';
 import {
-  UNIT, WU, UP, DOWN, LEFT, RIGHT, NONE, ALIVE, DEAD, OUT, CRAWLER, PULSE_COST, START_LIVES, TICK_RATE,
+  UNIT, WU, UP, DOWN, LEFT, RIGHT, NONE, ALIVE, DEAD, OUT, CRAWLER, MOVE_COST, START_LIVES, TICK_RATE,
 } from '../shared/constants.js';
 import { mulberry32 } from '../shared/rng.js';
-import { bugOn, kinds, roster, running } from './helpers.js';
+import {
+  bugOn, kinds, press, roster, running,
+} from './helpers.js';
 
 test('bot rounds finish, and nobody leaves the corridors except in the air', () => {
   for (let seed = 1; seed <= 15; seed++) {
-    const world = new World({ seed: seed * 1009, players: roster(6, true) });
+    const world = new World({ seed: seed * 1009, players: roster(8, true), coop: seed % 5 === 0 });
     while (!world.over) {
       world.step();
-      assert.ok(world.tick < 30 * 600, `seed ${seed}: round never ended`);
+      assert.ok(world.tick < 30 * 900, `seed ${seed}: round never ended`);
       for (const e of [...world.players.filter((p) => p.st === ALIVE), ...world.bugs]) {
         assert.ok(Number.isInteger(e.x) && Number.isInteger(e.y));
         assert.ok(e.x >= 0 && e.x < WU, `x out of range: ${e.x}`);
-        if (e.air > 0 || (e.k === CRAWLER && e.z < 0)) continue;
+        if (e.air > 0 || (e.k === CRAWLER && e.z < 0) || (e.k !== undefined && holeAround(world, e))) continue;
         assert.ok(e.x % UNIT === 0 || e.y % UNIT === 0, 'off the grid lines');
         assert.ok(world.maze.isOpen(tileX(e), tileY(e)), `in a wall at ${e.x},${e.y}`);
       }
     }
-    assert.equal(world.players.filter((p) => p.st !== OUT).length <= 1, true);
+    if (!world.coop) assert.ok(world.players.filter((p) => p.st !== OUT).length <= 1);
   }
 });
 
@@ -51,7 +53,7 @@ test('turns pressed early or slightly late are both honoured', () => {
 
   put((x - 2) * UNIT);
   world.input(1, world.tick + 1, UP);
-  for (let i = 0; i < 12; i++) world.step();
+  for (let i = 0; i < 16; i++) world.step();
   assert.equal(p.x, x * UNIT, 'early press turns at the junction');
   assert.ok(p.y > y * UNIT);
 
@@ -61,7 +63,7 @@ test('turns pressed early or slightly late are both honoured', () => {
   assert.equal(p.x, x * UNIT, 'late press still turns');
   assert.ok(p.y > y * UNIT);
 
-  put(x * UNIT + 500);
+  put(x * UNIT + 600);
   world.input(1, world.tick + 1, UP);
   world.step();
   assert.equal(p.y, y * UNIT, 'too late carries straight on');
@@ -111,17 +113,15 @@ test('a pulse needs a full charge, clears bugs and freezes rivals', () => {
   const world = running();
   const [a, b] = world.players;
   Object.assign(b, { x: a.x, y: a.y });
-  world.requestPulse(1);
-  world.step();
-  assert.ok(!kinds(world).includes('pulse'), 'no charge, no pulse');
-  a.charge = PULSE_COST;
+  press(world, a, 'go');
+  assert.ok(!kinds(world).includes('move'), 'no charge, no pulse');
+  a.charge = MOVE_COST;
   world.bugs.push({ ...bugOn(a), y: a.y + 2 * UNIT });
-  world.requestPulse(1);
-  world.step();
+  press(world, a, 'go');
   assert.equal(world.bugs.length, 0);
   assert.ok(b.frz > 0);
   assert.equal(a.frz, 0);
-  assert.ok(a.charge < PULSE_COST);
+  assert.ok(a.charge < MOVE_COST);
 });
 
 test('the glitch takes a life even through protection, and the last one standing wins', () => {

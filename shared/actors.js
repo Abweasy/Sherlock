@@ -1,10 +1,11 @@
 // Movement for players and bugs. The server runs this as the truth; the client
 // runs the very same code to predict ahead of the latest snapshot.
 import {
-  UNIT, W, WU, PITCH, NONE, UP, DOWN, DX, DY, opposite, ALIVE, OUT, OVERCLOCK, OVERCLOCK_BOOST,
-  PLAYER_SPEED, POWER_SPEED, TURBO_SPEED, LATE_TURN, LEAP_TICKS,
-  HUNTER, DROPPER, LURKER, DRIFTER, WORM, CRAWLER, HOP_WAIT, HOP_TICKS,
+  UNIT, W, WU, PITCH, NONE, UP, DOWN, DX, DY, opposite, ALIVE, BUBBLED, OUT, OVERCLOCK, OVERCLOCK_BOOST,
+  PLAYER_SPEED, POWER_SPEED, TURBO_SPEED, LATE_TURN, LEAP_TICKS, BOOST_TICKS, BUBBLE_SPEED, BUBBLE_DRIFT,
+  HUNTER, DROPPER, LURKER, DRIFTER, WORM, CRAWLER, MIMIC, HOP_WAIT, HOP_TICKS, DECOY, HOLE, HOLE_REACH, seconds,
 } from './constants.js';
+import { DROP_EVERY, DROP_TICKS } from './levels.js';
 import { hash } from './rng.js';
 
 const mod = (n, m) => ((n % m) + m) % m;
@@ -31,6 +32,13 @@ export function eventOn(world, kind) {
   const e = world.event;
   return !!e && e.kind === kind && world.tick >= e.from && world.tick < e.to;
 }
+
+/** Is the music on this row's level dropping? Then the bugs there dance. */
+export const dropAt = (world, y) =>
+  world.tick % DROP_EVERY < DROP_TICKS && !!world.maze.rulesAt(Math.round(y / UNIT)).dance;
+
+/** Dancing bugs stand still, and can be eaten. */
+export const dancing = (world, b) => b.jig > 0 || dropAt(world, b.y);
 
 const atCentre = (e) => e.x % UNIT === 0 && e.y % UNIT === 0;
 
@@ -80,9 +88,36 @@ export function playerSpeed(world, p) {
   return eventOn(world, OVERCLOCK) ? Math.round(speed * OVERCLOCK_BOOST) : speed;
 }
 
-const TIMERS = ['pow', 'frz', 'inv', 'tur', 'shd'];
+/** Ticks left of what a player has going on. */
+export const TIMERS = ['pow', 'frz', 'inv', 'tur', 'shd', 'big', 'trl', 'orb', 'clk'];
+
+const FLOAT_ABOVE = 5 * UNIT; // the glitch
+const FLOAT_AHEAD = 9 * UNIT; // of the nearest teammate, at most
+const FLOAT_RISE = 260; // units per tick, to get clear of the glitch
+const FLOAT_SINK = 140;
+
+/** Bubbles float over the walls: where they are steered, or else to a teammate. */
+function float(world, p) {
+  if (p.bub > 0) p.bub--;
+  let mate = null;
+  for (const q of world.players) {
+    if (q.st === ALIVE && (!mate || distance(p, q) < distance(p, mate))) mate = q;
+  }
+  const towards = (from, to) => Math.sign(to - from) * Math.min(BUBBLE_DRIFT, Math.abs(to - from));
+  if (p.w !== NONE) {
+    p.x += DX[p.w] * BUBBLE_SPEED;
+    p.y += DY[p.w] * BUBBLE_SPEED;
+  } else if (mate) {
+    p.x += towards(p.x, mate.x);
+    p.y += towards(p.y, mate.y);
+  }
+  p.x = Math.max(0, Math.min(WU - UNIT, p.x));
+  if (mate) p.y = Math.min(p.y, Math.max(p.y - FLOAT_SINK, mate.y + FLOAT_AHEAD));
+  p.y = Math.max(p.y, Math.min(p.y + FLOAT_RISE, world.glitch + FLOAT_ABOVE));
+}
 
 export function stepPlayer(world, p) {
+  if (p.st === BUBBLED) float(world, p);
   if (p.st !== ALIVE) return;
   const { maze } = world;
   const speed = playerSpeed(world, p);
@@ -112,6 +147,7 @@ export function stepPlayer(world, p) {
     }
   }
   travel(p, speed, (x, y) => {
+    if (maze.hasBoost(x, y)) p.tur = Math.max(p.tur, BOOST_TICKS);
     if (maze.hasPad(x, y)) {
       startLeap(maze, p);
       return p.d;
@@ -123,27 +159,44 @@ export function stepPlayer(world, p) {
 
 /* ---- bugs ---- */
 
-const BUG_SPEED = { [HUNTER]: 180, [DROPPER]: 165, [LURKER]: 290, [DRIFTER]: 150, [WORM]: 125 };
-const FLEE_SPEED = 130;
+const BUG_SPEED = {
+  [HUNTER]: 120, [DROPPER]: 110, [LURKER]: 200, [DRIFTER]: 98, [WORM]: 82, [MIMIC]: 134,
+};
+const FLEE_SPEED = 88;
+export const SLOWED = 0.3; // times the usual speed, in bullet time
 const ACTIVE_ROWS = 26;
 const SIGHT = 14; // tiles
 const LURK_SIGHT = 6;
-const LURK_WINDUP = 14;
-const LURK_REST = 45;
+const LURK_WINDUP = 21;
+const LURK_REST = 60;
+export const MIMIC_WAKES = 3.4; // tiles; nearer than this and the teeth come out
+const MIMIC_WINDUP = 16;
+const MIMIC_CHASE = seconds(5);
+const PULL = 230; // units per tick into a black hole
 export const WORM_PARTS = 5; // behind the head
 const WORM_GAP = 720; // units between them
 
-function nearestTarget(players, b) {
+/** Everyone a bug could be after. */
+const visible = (p) => p.st === ALIVE && p.inv === 0 && p.clk === 0;
+
+/** Bugs run from these. */
+const mighty = (p) => p.pow > 0 || p.big > 0;
+
+export const slowed = (world) => world.tick < world.slow;
+
+const isDecoy = (t) => t.k === DECOY;
+
+function nearestTarget(world, b) {
   let best = null;
   let bestDist = SIGHT * UNIT;
-  for (const p of players) {
-    if (p.st !== ALIVE || p.inv > 0) continue;
-    const d = distance(p, b);
-    if (d < bestDist) {
-      best = p;
-      bestDist = d;
-    }
-  }
+  const consider = (e, d) => {
+    if (d >= bestDist) return;
+    best = e;
+    bestDist = d;
+  };
+  for (const p of world.players) if (visible(p)) consider(p, distance(p, b));
+  // A hologram is twice as interesting as the real thing.
+  for (const t of world.things) if (isDecoy(t)) consider(t, distance(t, b) / 2);
   return best;
 }
 
@@ -177,8 +230,10 @@ function pickBugDir(world, b, target, x, y) {
     return best;
   };
 
-  if (target && target.pow > 0) return steer(-1);
+  if (target && mighty(target)) return steer(-1);
   switch (b.k) {
+    case MIMIC:
+      return target ? steer(1) : random;
     case HUNTER: {
       // Hunters lose the scent now and then, which gives the prey a breather.
       const distracted = (world.tick + b.id * 97) % 540 < 130;
@@ -194,19 +249,21 @@ function pickBugDir(world, b, target, x, y) {
   }
 }
 
-/** Direction of a player in clear line of sight along a corridor, or NONE. */
+/** Direction of a target in clear line of sight along a corridor, or NONE. */
 function lineOfSight(world, b) {
   const x0 = b.x / UNIT;
   const y0 = b.y / UNIT;
+  const targets = [
+    ...world.players.filter((p) => visible(p) && p.air === 0),
+    ...world.things.filter(isDecoy),
+  ];
   for (let d = 0; d < 4; d++) {
     let x = x0;
     let y = y0;
     for (let i = 0; i < LURK_SIGHT && world.maze.canGo(x, y, d); i++) {
       x = mod(x + DX[d], W);
       y += DY[d];
-      for (const p of world.players) {
-        if (p.st === ALIVE && p.inv === 0 && p.air === 0 && tileX(p) === x && tileY(p) === y) return d;
-      }
+      if (targets.some((t) => tileX(t) === x && tileY(t) === y)) return d;
     }
   }
   return NONE;
@@ -245,7 +302,7 @@ function pickHop(world, b, target) {
   if (!spots.length) return tileIndex(x, y);
   const roll = hash(world.maze.seed, b.id, x, y, world.tick);
   if (!target || roll % 4 === 0) return spots[(roll >>> 3) % spots.length];
-  const sign = target.pow > 0 ? -1 : 1;
+  const sign = mighty(target) ? -1 : 1;
   const score = (i) => sign * distance(tileAt(i), target);
   return spots.reduce((best, i) => (score(i) < score(best) ? i : best));
 }
@@ -259,10 +316,35 @@ function stepCrawler(world, b) {
     glide(b, to.x, to.y, -b.z);
     b.z++;
   } else {
-    b.w = pickHop(world, b, nearestTarget(world.players, b));
+    b.w = pickHop(world, b, nearestTarget(world, b));
     b.z = HOP_WAIT;
   }
 }
+
+/** Mimics sit still until someone comes close, then give chase for a while. */
+function stepMimic(world, b, speed) {
+  if (b.z > 0) {
+    if (--b.z === 0) b.z = -MIMIC_CHASE;
+  } else if (b.z < 0 || b.d !== NONE) {
+    const target = nearestTarget(world, b);
+    if (b.z < 0) b.z++;
+    travel(b, speed, (x, y) => (b.z === 0 ? NONE : pickBugDir(world, b, target, x, y)));
+  } else {
+    const target = nearestTarget(world, b);
+    if (target && !mighty(target) && distance(target, b) < MIMIC_WAKES * UNIT) b.z = MIMIC_WINDUP;
+  }
+}
+
+/** Dragged over the walls into a black hole. There is no way back out. */
+function fallInto(hole, b) {
+  const left = Math.hypot(wrapDelta(b.x, hole.x), hole.y - b.y);
+  glide(b, hole.x, hole.y, Math.max(1, Math.ceil(left / PULL)));
+  if (b.k === WORM) b.t = [];
+}
+
+/** The black hole that has hold of a bug, if any. */
+export const holeAround = (world, b) =>
+  world.things.find((t) => t.k === HOLE && distance(t, b) < HOLE_REACH * UNIT);
 
 /** Where a worm's body is: evenly spaced along the path its head has taken. */
 export function wormBody(b) {
@@ -284,11 +366,16 @@ export function wormBody(b) {
   return parts;
 }
 
+/** Every bit of someone that can be hit: worms are longer than most. */
+export const bodyOf = (e) => (e.k === WORM ? [e, ...wormBody(e)] : [e]);
+
+/** Crawlers pass over anything while they jump. */
+export const aloft = (b) => b.k === CRAWLER && b.z < -3;
+
 /** Is any part of this bug within `reach` of a spot? A bug in the air is not. */
 export function bugNear(b, spot, reach) {
-  if (b.k === CRAWLER && b.z < -3) return false;
-  if (distance(b, spot) < reach) return true;
-  return b.k === WORM && wormBody(b).some((part) => distance(part, spot) < reach);
+  if (aloft(b)) return false;
+  return bodyOf(b).some((part) => distance(part, spot) < reach);
 }
 
 export function stepBug(world, b) {
@@ -296,25 +383,46 @@ export function stepBug(world, b) {
     (p) => p.st !== OUT && Math.abs(p.y - b.y) < ACTIVE_ROWS * UNIT,
   );
   if (!near) return;
+  const hole = holeAround(world, b);
+  if (hole) {
+    fallInto(hole, b);
+    return;
+  }
+  if (b.nap > 0) b.nap--;
+  else if (b.jig > 0) b.jig--;
+  else if (!dropAt(world, b.y)) moveBug(world, b);
+}
+
+function moveBug(world, b) {
+  const slow = slowed(world);
+  // In bullet time, whatever a bug is waiting for takes three times as long.
+  const waits = slow && world.tick % 3 !== 0;
   if (b.k === CRAWLER) {
-    stepCrawler(world, b);
+    if (!waits || b.z < 0) stepCrawler(world, b);
     return;
   }
   const faster = 1 + Math.min(0.22, b.y / UNIT / 1200);
-  const speed = Math.round(BUG_SPEED[b.k] * faster);
+  const speed = Math.round(BUG_SPEED[b.k] * faster * (slow ? SLOWED : 1));
   if (b.k === LURKER) {
-    stepLurker(world, b, speed);
+    if (!waits || b.d !== NONE) stepLurker(world, b, speed);
     return;
   }
-  const target = nearestTarget(world.players, b);
-  const fleeing = target && target.pow > 0;
-  travel(b, fleeing ? FLEE_SPEED : speed, (x, y) => {
+  if (b.k === MIMIC) {
+    stepMimic(world, b, speed);
+    return;
+  }
+  const target = nearestTarget(world, b);
+  const fleeing = target && mighty(target);
+  travel(b, fleeing ? Math.min(speed, FLEE_SPEED) : speed, (x, y) => {
     if (b.k === WORM) b.t = [tileIndex(x, y), ...b.t].slice(0, WORM_PARTS);
     return pickBugDir(world, b, target, x, y);
   });
 }
 
-/** Advance everyone by one tick. `world` needs maze, players, bugs, tick, start, event. */
+/**
+ * Advance everyone by one tick. `world` needs maze, players, bugs, things, tick,
+ * start, event, slow and glitch.
+ */
 export function stepActors(world) {
   if (world.tick <= world.start) return;
   for (const p of world.players) stepPlayer(world, p);

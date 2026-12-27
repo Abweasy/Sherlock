@@ -81,6 +81,26 @@ test('quick play seats strangers together, and empty rooms are cleaned up', asyn
   }
 });
 
+test('partners are found separately from rivals, and only by asking for one', async () => {
+  const server = await startServer();
+  try {
+    const rival = await client(server.port, { name: 'Rival', mode: 'quick' });
+    const one = await client(server.port, { name: 'One', mode: 'quick', coop: true, ch: 3 });
+    const two = await client(server.port, { name: 'Two', mode: 'quick', coop: true });
+    const [r, w1, w2] = await Promise.all([rival, one, two].map((c) => c.get('welcome')));
+    assert.equal(w1.code, w2.code);
+    assert.notEqual(w1.code, r.code);
+    const { coop, members } = await two.until((m) => m.t === 'room' && m.members.length === 2);
+    assert.deepEqual([coop, members[0].ch], [true, 3]);
+
+    const host = await client(server.port, { name: 'Host', mode: 'create', coop: true });
+    const room = await host.get('room');
+    assert.deepEqual([room.coop, room.pub, room.bots], [true, false, 0]);
+  } finally {
+    await server.close();
+  }
+});
+
 test('bad room codes, floods and oversized messages are refused', async () => {
   const server = await startServer();
   const closed = (c) => new Promise((resolve) => c.socket.once('close', resolve));

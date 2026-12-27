@@ -5,32 +5,16 @@ import {
   PLAYER_SPEED, OVERCLOCK, SWARM, KEY_DROP, GOLD_RUSH, EVENT_KINDS, WORM, CRAWLER, HOP_WAIT, HOP_TICKS,
 } from '../shared/constants.js';
 import {
-  ITEMS, rollItem, DEL, ESC, SHIFT, TAB, UNDO, INS, BREAK, ALL,
+  ITEMS, rollItem, DEL, ESC, SHIFT, TAB, UNDO, INS, BREAK, ALL, HOME,
 } from '../shared/items.js';
 import { distance, tileX, tileY, wormBody } from '../shared/actors.js';
 import { multiplier } from '../shared/world.js';
-import { giveAwards } from '../shared/awards.js';
+import { AWARDS, giveAwards } from '../shared/awards.js';
 import { Room } from '../shared/room.js';
 import { mulberry32 } from '../shared/rng.js';
-import { bugOn, kinds, running } from './helpers.js';
-
-function press(world, p, item) {
-  p.item = item;
-  world.requestUse(p.id, world.tick + 1);
-  world.step();
-}
-
-/** A junction with at least `length` open tiles straight above it. */
-function shaft(maze, length = 3, from = 6) {
-  for (let y = Math.ceil(from / PITCH) * PITCH; ; y += PITCH) {
-    for (let x = PITCH; x < W - 1; x += PITCH) {
-      let open = 0;
-      while (open < length && maze.canGo(x, y + open, UP) && !maze.hasPad(x, y + open + 1)) open++;
-      if (open === length && !maze.hasPad(x, y)) return [x, y];
-    }
-  }
-}
-const put = (p, x, y) => Object.assign(p, { x: x * UNIT, y: y * UNIT, d: NONE, w: NONE });
+import {
+  bugOn, kinds, put, running, shaft, useKey,
+} from './helpers.js';
 
 test('the delete ray hits everything in line, and nothing behind a wall', () => {
   const world = running(3);
@@ -42,7 +26,7 @@ test('the delete ray hits everything in line, and nothing behind a wall', () => 
   a.f = UP;
   world.bugs.push({ ...bugOn(a), y: (y + 1) * UNIT }, { ...bugOn(a), id: 2, y: (y + 40) * UNIT });
   a.inv = 90;
-  press(world, a, DEL);
+  useKey(world, a, DEL);
   assert.equal(b.st, DEAD);
   assert.equal(c.st, ALIVE);
   assert.deepEqual(world.bugs.map((bug) => bug.id), [2]);
@@ -55,7 +39,7 @@ test('Esc leaps over walls, untouchable on the way and heavy on landing', () => 
   const [x, y] = shaft(world.maze);
   put(a, x, y);
   const [tx, ty] = world.maze.leapTarget(x, y);
-  press(world, a, ESC);
+  useKey(world, a, ESC);
   assert.equal(a.air, LEAP_TICKS - 1);
   world.bugs.push(bugOn(a));
   world.step();
@@ -98,7 +82,7 @@ test('turbo is faster, and overclocking speeds everyone up', () => {
     return p.y - y * UNIT;
   };
   assert.equal(run(() => {}), 5 * PLAYER_SPEED);
-  const turbo = run((world, p) => press(world, p, SHIFT));
+  const turbo = run((world, p) => useKey(world, p, SHIFT));
   const boosted = run((world) => (world.event = { kind: OVERCLOCK, from: 0, to: 1e6 }));
   assert.ok(turbo > 6 * PLAYER_SPEED && boosted > 5.5 * PLAYER_SPEED, `${turbo} ${boosted}`);
 });
@@ -110,9 +94,9 @@ test('swap trades places with the leader, and waits if you are the leader', () =
   put(b, ...shaft(world.maze, 3, 15));
   put(c, ...shaft(world.maze, 3, 30));
   const [low, top] = [a.y, c.y];
-  press(world, a, TAB);
+  useKey(world, a, TAB);
   assert.deepEqual([a.y, c.y], [top, low]);
-  press(world, a, TAB);
+  useKey(world, a, TAB);
   assert.equal(a.item, TAB, 'nobody ahead, so it stays in hand');
   assert.ok(kinds(world).includes('nope'));
 });
@@ -120,7 +104,7 @@ test('swap trades places with the leader, and waits if you are the leader', () =
 test('a shield takes one hit, whether from a bug or the glitch', () => {
   const world = running();
   const [p] = world.players;
-  press(world, p, UNDO);
+  useKey(world, p, UNDO);
   world.bugs.push(bugOn(p));
   world.step();
   assert.deepEqual([p.lives, p.shd, world.bugs.length], [START_LIVES, 0, 0]);
@@ -144,16 +128,16 @@ test('a trap spares its owner, freezes rivals and stops bugs', () => {
   const [a, b] = world.players;
   put(a, ...shaft(world.maze));
   put(b, ...shaft(world.maze, 3, 30));
-  press(world, a, BREAK);
+  useKey(world, a, BREAK);
   world.step();
   assert.equal(a.frz, 0);
-  assert.equal(world.traps.length, 1);
+  assert.equal(world.things.length, 1);
   put(b, a.x / UNIT, a.y / UNIT);
   world.step();
   assert.ok(b.frz > 0);
-  assert.equal(world.traps.length, 0);
+  assert.equal(world.things.length, 0);
   put(b, ...shaft(world.maze, 3, 30));
-  press(world, a, BREAK);
+  useKey(world, a, BREAK);
   a.inv = 90;
   world.bugs.push(bugOn(a));
   world.step();
@@ -165,19 +149,19 @@ test('select all takes the dots around you, and pop-ups reach every rival', () =
   const [a, b, c] = world.players;
   put(a, ...shaft(world.maze, 3, 12));
   world.drain();
-  press(world, a, ALL);
+  useKey(world, a, ALL);
   const { dots, events } = world.drain();
   const mine = dots.filter((id, i) => i % 2 === 1 && id === a.id).length;
   const grabbed = events.find((e) => e[0] === 'grab')[2];
   assert.ok(grabbed > 15 && mine >= grabbed && a.stats.dots >= grabbed, `${grabbed} grabbed, told of ${mine}`);
-  press(world, a, INS);
+  useKey(world, a, INS);
   assert.deepEqual([a.daze, b.daze > 0, c.daze > 0], [0, true, true]);
 });
 
 test('streaks raise the points, hand out a key, and end after a pause', () => {
   const world = running(1);
   const [p] = world.players;
-  assert.deepEqual([0, 14, 15, 60, 500].map(multiplier), [1, 1, 2, 5, 5]);
+  assert.deepEqual([0, 11, 12, 48, 500].map(multiplier), [1, 1, 2, 5, 5]);
   p.item = 0;
   p.lastDot = world.tick;
   p.str = STREAK_KEY - 1;
@@ -199,7 +183,7 @@ test('mystery keys favour whoever is behind', () => {
   const count = (rank) => {
     const random = mulberry32(5);
     const tally = ITEMS.map(() => 0);
-    for (let i = 0; i < 4000; i++) tally[rollItem(random, rank)]++;
+    for (let i = 0; i < 4000; i++) tally[rollItem(random, rank, 'versus')]++;
     return tally;
   };
   const first = count(0);
@@ -207,7 +191,7 @@ test('mystery keys favour whoever is behind', () => {
   assert.equal(first[0] + last[0], 0, 'never an empty key');
   assert.equal(first[TAB], 0, 'nobody for the leader to swap with');
   assert.ok(last[ESC] > first[ESC] * 3 && first[UNDO] > last[UNDO]);
-  assert.ok(last.slice(1).every((n) => n > 0));
+  assert.ok(last.every((n, i) => (n > 0) === (i > 0 && i !== HOME)), 'all but the one for teams');
 });
 
 test('system events are announced, happen, and pass', () => {
@@ -312,7 +296,7 @@ test('a crawler jumps walls, and only bites on the ground', () => {
 });
 
 test('awards go to the best at each thing, two at most', () => {
-  const none = { dots: 0, bugs: 0, rivals: 0, keys: 0, leaps: 0, streak: 0, haunts: 0 };
+  const none = Object.fromEntries(AWARDS.map(({ stat }) => [stat, 0]));
   const star = { id: 1, stats: { ...none, dots: 200, bugs: 9, rivals: 3, keys: 5 } };
   const awards = giveAwards([star, { id: 2, stats: { ...none, leaps: 4 } }, { id: 3, stats: none }]);
   assert.equal(awards.filter((a) => a.id === 1).length, 2);
@@ -320,10 +304,10 @@ test('awards go to the best at each thing, two at most', () => {
   assert.ok(!awards.some((a) => a.id === 3));
 });
 
-test('emotes and hats are checked and passed on', () => {
+test('emotes and looks are checked and passed on', () => {
   const room = new Room({ code: 'TEST' });
   const inbox = [];
-  const id = room.join({ name: 'Ann', hat: 3 }, (t) => inbox.push(JSON.parse(t)));
+  const id = room.join({ name: 'Ann', hat: 3, ch: 5 }, (t) => inbox.push(JSON.parse(t)));
   const said = () => inbox.filter((m) => m.t === 'say').length;
   for (const n of [-1, 4, 1.5, '1', null]) room.message(id, { t: 'say', n });
   assert.equal(said(), 0);
@@ -332,8 +316,14 @@ test('emotes and hats are checked and passed on', () => {
   for (let i = 0; i < 30; i++) room.tick();
   room.message(id, { t: 'say', n: 2 });
   assert.equal(said(), 2);
-  assert.equal(inbox.findLast((m) => m.t === 'room').members[0].hat, 3);
-  room.message(id, { t: 'hat', n: 999 });
-  assert.equal(inbox.findLast((m) => m.t === 'room').members[0].hat, 0);
-  assert.equal(room.members.get(room.join({ hat: 'crown' }, () => {})).hat, 0);
+  const look = () => {
+    const { hat, ch } = inbox.findLast((m) => m.t === 'room').members[0];
+    return [hat, ch];
+  };
+  assert.deepEqual(look(), [3, 5]);
+  room.message(id, { t: 'look', hat: 2, ch: 7 });
+  assert.deepEqual(look(), [2, 7]);
+  room.message(id, { t: 'look', hat: 999, ch: -1 });
+  assert.deepEqual(look(), [0, 0]);
+  assert.equal(room.members.get(room.join({ hat: 'crown', ch: {} }, () => {})).hat, 0);
 });

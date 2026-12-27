@@ -57,7 +57,7 @@ export function startServer({ port = 0, host } = {}) {
       if (msg.t === 'ping') return send(JSON.stringify({ t: 'pong', at: Number(msg.at) || 0 }));
       if (room) return room.message(id, msg);
       if (msg.t !== 'join') return;
-      const found = lobby.find(msg.mode, msg.code);
+      const found = lobby.find(msg);
       if (found.error) {
         send(JSON.stringify({ t: 'err', message: found.error }));
         return socket.close(1000);

@@ -6,10 +6,11 @@
 // are at the moment of the player's input, so a near miss on screen is a near
 // miss on the server too.
 import {
-  TICK_RATE, UNIT, W, NONE, ALIVE,
+  TICK_RATE, UNIT, W, NONE, ALIVE, BUBBLED,
 } from '../../shared/constants.js';
 import { Maze } from '../../shared/maze.js';
 import { stepActors, tileX, tileY } from '../../shared/actors.js';
+import { selfMove } from '../../shared/moves.js';
 import { selfPower } from '../../shared/powers.js';
 import { unpackBug, unpackPlayer } from '../../shared/protocol.js';
 import { Trail } from './trail.js';
@@ -21,26 +22,72 @@ const HISTORY = 128;
 const SMOOTH_MS = 90;
 const EAT_CONFIRM_TICKS = 45;
 
+/** The buttons, as bits. */
+const BUTTONS = { use: 1, go: 2 };
+
+/** What someone playing on this device has asked for lately, tick by tick. */
+class Hand {
+  constructor({ id, send }) {
+    this.id = id;
+    this.send = send;
+    this.want = NONE; // the heading held right now
+    this.wants = new Int8Array(HISTORY).fill(NONE);
+    this.pressed = 0; // buttons since the last tick
+    this.presses = new Uint8Array(HISTORY);
+    this.sent = null;
+    this.afloat = false;
+  }
+
+  /** Note what is asked for at a tick, and tell the server about buttons. */
+  commit(tick) {
+    this.wants[tick % HISTORY] = this.want;
+    this.presses[tick % HISTORY] = this.pressed;
+    for (const [t, bit] of Object.entries(BUTTONS)) if (this.pressed & bit) this.send({ t, k: tick });
+    this.pressed = 0;
+  }
+
+  /** A tick that went by unseen. */
+  skip(tick) {
+    this.wants[tick % HISTORY] = this.want;
+    this.presses[tick % HISTORY] = 0;
+  }
+
+  /** A bubble starts out drifting, whichever way its owner was running. */
+  settle(player) {
+    const afloat = player?.st === BUBBLED;
+    if (afloat && !this.afloat) {
+      this.want = NONE;
+      this.wants.fill(NONE);
+    }
+    this.afloat = afloat;
+  }
+
+  sendHeading(tick) {
+    if (this.want === this.sent && tick % 3 !== 0) return;
+    this.sent = this.want;
+    this.send({ t: 'i', k: tick, d: this.want });
+  }
+}
+
 export class Predictor {
-  constructor(round, me, send) {
+  /** `people` are those playing on this device: their ids, and how to send for them. */
+  constructor(round, people) {
     this.maze = new Maze(round.seed);
+    this.coop = !!round.coop;
     this.start = round.start;
     this.eaten = new Set(round.eaten);
     this.info = new Map(round.players.map((p) => [p.id, p]));
-    this.me = this.info.has(me) ? me : 0;
-    this.send = send;
+    this.hands = people.filter(({ id }) => this.info.has(id)).map((person) => new Hand(person));
+    this.me = this.hands[0]?.id ?? 0;
     this.tick = 0;
     this.players = [];
     this.bugs = [];
-    this.traps = [];
+    this.things = [];
     this.event = null;
-    this.glitch = -9 * UNIT;
+    this.slow = 0;
+    this.lives = 0; // the team's
+    this.glitch = -11 * UNIT;
     this.snap = null;
-    this.want = NONE;
-    this.wants = new Int8Array(HISTORY).fill(NONE); // heading asked for at each tick
-    this.pressed = false;
-    this.presses = new Uint8Array(HISTORY); // special key pressed at each tick
-    this.sent = null;
     this.owed = 0;
     this.nextSync = 0;
     this.trail = new Trail();
@@ -49,17 +96,26 @@ export class Predictor {
     this.frozen = false;
   }
 
+  player(id) {
+    return this.players.find((p) => p.id === id);
+  }
+
   get self() {
-    return this.players.find((p) => p.id === this.me);
+    return this.player(this.me);
   }
 
-  steer(dir) {
-    this.want = dir;
+  /** Everyone playing on this device. */
+  get ours() {
+    return this.hands.map((hand) => this.player(hand.id)).filter(Boolean);
   }
 
-  /** Press the special key. */
-  use() {
-    this.pressed = true;
+  steer(dir, who = 0) {
+    if (this.hands[who]) this.hands[who].want = dir;
+  }
+
+  /** Press a button: 'use' for the special key, 'go' for the character's move. */
+  press(button, who = 0) {
+    if (this.hands[who]) this.hands[who].pressed |= BUTTONS[button];
   }
 
   /** Start of a new round's clock, or a snapshot to reconcile with. */
@@ -79,7 +135,7 @@ export class Predictor {
   #syncClock(s) {
     const lead = this.me ? s.l[this.me] : undefined;
     let shift = 0;
-    if (lead !== undefined && this.sent && this.tick >= this.nextSync) {
+    if (lead !== undefined && this.hands[0].sent !== null && this.tick >= this.nextSync) {
       const error = TARGET_LEAD - lead;
       if (error > 0 || error < -2) shift = error;
     }
@@ -87,10 +143,7 @@ export class Predictor {
     if (ahead < 1) shift += TARGET_LEAD - ahead;
     else if (ahead > (this.me ? MAX_AHEAD : 6)) shift += TARGET_LEAD - ahead;
     if (!shift) return;
-    for (let t = this.tick + 1; t <= this.tick + shift; t++) {
-      this.wants[t % HISTORY] = this.want;
-      this.presses[t % HISTORY] = 0;
-    }
+    for (let t = this.tick + 1; t <= this.tick + shift; t++) for (const hand of this.hands) hand.skip(t);
     this.tick += shift;
     // Wait for the effect to come back before correcting again.
     this.nextSync = this.tick + TICK_RATE;
@@ -106,25 +159,33 @@ export class Predictor {
     const s = this.snap;
     this.players = s.p.map(unpackPlayer);
     this.bugs = s.b.map(unpackBug);
-    this.traps = s.tr.map(([id, x, y, by]) => ({ id, x, y, by }));
+    this.things = s.th.map(([id, k, x, y, by, t]) => ({ id, k, x, y, by, t }));
     this.event = s.ev ? { kind: s.ev[0], from: s.ev[1], to: s.ev[2] } : null;
+    this.slow = s.sl;
+    this.lives = s.tl;
+    this.glitch = s.g;
+    for (const hand of this.hands) hand.settle(this.player(hand.id));
     const target = this.tick;
     this.trail.remember(this);
     for (this.tick = s.k; this.tick < target;) this.#advance();
-    this.glitch = s.g + s.gv * (target - s.k);
     this.trail.absorb(this, this.back, drawn);
   }
 
   /** One simulation step using the recorded input for that tick. */
   #advance() {
     this.tick++;
-    const me = this.self;
     this.trail.remember(this);
-    if (me) {
-      me.w = this.wants[this.tick % HISTORY];
-      if (this.presses[this.tick % HISTORY] && this.tick > this.start) selfPower(this.maze, me);
+    for (const { id, wants, presses } of this.hands) {
+      const p = this.player(id);
+      if (!p) continue;
+      p.w = wants[this.tick % HISTORY];
+      if (this.tick <= this.start) continue;
+      if (presses[this.tick % HISTORY] & BUTTONS.use) selfPower(this.maze, p);
+      if (presses[this.tick % HISTORY] & BUTTONS.go) selfMove(this.maze, p);
     }
     stepActors(this);
+    this.glitch += this.snap.gv;
+    for (const thing of this.things) if (thing.t > 0) thing.t--;
     this.trail.turn(this);
   }
 
@@ -135,37 +196,27 @@ export class Predictor {
     for (; this.owed >= TICK_MS; this.owed -= TICK_MS) {
       // Stop guessing if the server has gone quiet.
       if (this.tick - this.snap.k >= MAX_AHEAD + 6) continue;
-      const next = this.tick + 1;
-      this.wants[next % HISTORY] = this.want;
-      this.presses[next % HISTORY] = this.pressed ? 1 : 0;
-      if (this.pressed && this.me) this.send({ t: 'use', k: next });
-      this.pressed = false;
+      for (const hand of this.hands) hand.commit(this.tick + 1);
       this.#advance();
-      this.glitch += this.snap.gv;
-      this.#sendInput();
-      this.#guessDot();
+      for (const hand of this.hands) hand.sendHeading(this.tick);
+      this.#guessDots();
     }
     this.trail.fade(Math.exp(-ms / SMOOTH_MS));
   }
 
-  #sendInput() {
-    if (!this.me) return;
-    if (this.want === this.sent && this.tick % 3 !== 0) return;
-    this.sent = this.want;
-    this.send({ t: 'i', k: this.tick, d: this.want });
-  }
-
   /** Hide the dot under us at once instead of a round trip later. */
-  #guessDot() {
+  #guessDots() {
     for (const [i, giveUp] of this.guesses) if (this.tick > giveUp) this.guesses.delete(i);
-    const me = this.self;
-    if (!me || me.st !== ALIVE || me.air > 0 || this.tick <= this.start) return;
-    const x = tileX(me);
-    const y = tileY(me);
-    const index = y * W + x;
-    if (this.eaten.has(index) || this.guesses.has(index) || !this.maze.hasDot(x, y)) return;
-    this.guesses.set(index, this.tick + EAT_CONFIRM_TICKS);
-    this.onEat(x, y, me.str);
+    if (this.tick <= this.start) return;
+    for (const p of this.ours) {
+      if (p.st !== ALIVE || p.air > 0) continue;
+      const x = tileX(p);
+      const y = tileY(p);
+      const index = y * W + x;
+      if (this.eaten.has(index) || this.guesses.has(index) || !this.maze.hasDot(x, y)) continue;
+      this.guesses.set(index, this.tick + EAT_CONFIRM_TICKS);
+      this.onEat(x, y, p.str);
+    }
   }
 
   isEaten(index) {

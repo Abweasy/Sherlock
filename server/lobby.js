@@ -13,21 +13,25 @@ export class Lobby {
     this.rooms = new Map();
   }
 
-  #create(isPublic) {
+  #create(options) {
     if (this.rooms.size >= MAX_ROOMS) return null;
     let code;
     do {
       code = Array.from({ length: 4 }, () => LETTERS[randomInt(LETTERS.length)]).join('');
     } while (this.rooms.has(code));
-    const room = new Room({ code, isPublic });
+    const room = new Room({ code, ...options });
     this.rooms.set(code, room);
     return room;
   }
 
-  /** Returns { room } or { error }. */
-  find(mode, rawCode) {
+  /**
+   * Where a newcomer goes: the room with this 'code', any public room for
+   * 'quick', and otherwise a new private one. Returns { room } or { error }.
+   */
+  find({ mode, code, coop: wantsCoop }) {
+    const coop = wantsCoop === true;
     if (mode === 'code') {
-      const room = this.rooms.get(cleanCode(rawCode));
+      const room = this.rooms.get(cleanCode(code));
       if (!room) return { error: 'No room with that code. Check it and try again.' };
       if (room.size >= MAX_PLAYERS) return { error: 'That room is full.' };
       return { room };
@@ -35,11 +39,11 @@ export class Lobby {
     if (mode === 'quick') {
       // Fill up the busiest room, so people meet people rather than bots.
       const open = [...this.rooms.values()]
-        .filter((r) => r.isPublic && r.welcoming)
+        .filter((r) => r.isPublic && r.coop === coop && r.welcoming)
         .sort((a, b) => b.size - a.size);
       if (open.length) return { room: open[0] };
     }
-    const room = this.#create(mode === 'quick');
+    const room = this.#create({ isPublic: mode === 'quick', coop });
     return room ? { room } : { error: 'The server is full right now. Try again in a minute.' };
   }
 

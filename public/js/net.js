@@ -33,22 +33,28 @@ export function connectServer(join, { onMessage, onClose }) {
   };
 }
 
-/** Run a whole room inside this tab: same rules, no server. */
-export function connectLocal({ bots, ...join }, { onMessage }) {
-  const room = new Room({ bots });
+/**
+ * Run a whole room inside this tab: same rules, no server. `people` share this
+ * device; messages are sent for the first of them unless told otherwise.
+ */
+export function connectLocal({ people, bots, coop }, { onMessage }) {
+  const room = new Room({ bots, coop });
   let closed = false;
+  let paused = false;
   const deliver = (text) => queueMicrotask(() => closed || onMessage(JSON.parse(text)));
-  const id = room.join(join, deliver);
+  const ids = people.map((person, i) => room.join(person, i ? () => {} : deliver));
   let last = performance.now();
   let owed = 0;
   const loop = setInterval(() => {
     const now = performance.now();
-    owed = Math.min(owed + now - last, 250);
+    if (!paused) owed = Math.min(owed + now - last, 250);
     last = now;
     for (; owed >= TICK_MS; owed -= TICK_MS) room.tick();
   }, TICK_MS / 2);
   return {
-    send: (msg) => room.message(id, msg),
+    ids,
+    send: (msg, who = 0) => room.message(ids[who], msg),
+    pause: (on) => (paused = on),
     close() {
       closed = true;
       clearInterval(loop);

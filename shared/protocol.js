@@ -1,12 +1,13 @@
+import { CHARACTERS } from './characters.js';
 import { HATS } from './constants.js';
 
 // Compact array encoding for the entities that go in every snapshot. Fields
 // that are usually zero come last, because trailing zeros are left out.
 const PLAYER_FIELDS = [
-  'id', 'x', 'y', 'd', 'w', 'st', 'lives', 'score', 'charge', 'row', 'item', 'str',
-  'inv', 'shd', 'pow', 'frz', 'resp', 'tur', 'air', 'tx', 'ty',
+  'id', 'x', 'y', 'd', 'w', 'st', 'lives', 'score', 'charge', 'row', 'ch', 'item', 'str',
+  'inv', 'shd', 'pow', 'frz', 'resp', 'bub', 'tur', 'big', 'trl', 'orb', 'clk', 'air', 'tx', 'ty',
 ];
-const BUG_FIELDS = ['id', 'k', 'x', 'y', 'd', 'w', 'z', 't'];
+const BUG_FIELDS = ['id', 'k', 'x', 'y', 'd', 'w', 'z', 't', 'nap', 'jig'];
 
 const pack = (fields) => (o) => {
   const values = fields.map((f) => o[f]);
@@ -38,4 +39,7 @@ export function cleanCode(raw) {
     .slice(0, 4);
 }
 
-export const cleanHat = (raw) => (Number.isInteger(raw) && raw >= 0 && raw < HATS ? raw : 0);
+const cleanChoice = (raw, count) => (Number.isInteger(raw) && raw >= 0 && raw < count ? raw : 0);
+
+/** What someone looks like: character and hat. */
+export const cleanLook = ({ ch, hat }) => ({ ch: cleanChoice(ch, CHARACTERS.length), hat: cleanChoice(hat, HATS) });

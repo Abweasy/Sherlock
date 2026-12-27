@@ -1,27 +1,36 @@
 import {
   EMOTES, HATS, MAX_PLAYERS, SNAPSHOT_EVERY, TICK_RATE, OUT, seconds,
 } from './constants.js';
+import { CHARACTERS } from './characters.js';
 import { World } from './world.js';
 import { giveAwards } from './awards.js';
 import {
-  cleanHat, cleanName, packBug, packPlayer,
+  cleanLook, cleanName, packBug, packPlayer,
 } from './protocol.js';
 
-const PUBLIC_FILL = 5; // public rounds are topped up with bots to this many
-const LOBBY_TICKS = seconds(5);
+// Public rounds are topped up with bots to this many.
+const VERSUS_FILL = 5;
+const TEAM_FILL = 2;
+const LOBBY_TICKS = seconds(6);
 const RESULT_TICKS = seconds(11);
 const EMOTE_GAP = seconds(0.6);
 const LINGER = [seconds(2), seconds(25)]; // how long bots play on without people, at least and at most
 const BOT_NAMES = ['Ada', 'Turing', 'Hopper', 'Knuth', 'Lovelace', 'Dijkstra', 'Hamilton', 'Babbage'];
 
+/** What the others need to know about someone. */
+const card = ({ id, name, color, hat, ch, bot }) => ({ id, name, color, hat, ch, bot });
+
 /**
  * One game room: members, lobby, rounds. Knows nothing about sockets, so the
- * same class runs on the server and, for offline practice, in the browser.
+ * same class runs on the server and, for playing offline, in the browser.
  */
 export class Room {
-  constructor({ code = '', isPublic = false, bots = isPublic ? 0 : 3, random = Math.random } = {}) {
+  constructor({
+    code = '', isPublic = false, coop = false, bots = isPublic || coop ? 0 : 3, random = Math.random,
+  } = {}) {
     this.code = code;
     this.isPublic = isPublic;
+    this.coop = coop;
     this.bots = bots;
     this.random = random;
     this.members = new Map();
@@ -52,18 +61,18 @@ export class Room {
   }
 
   /** `send` receives JSON strings. Returns the member id, or 0 if full. */
-  join({ name: rawName, hat: rawHat }, send) {
+  join(hello, send) {
     if (this.members.size >= MAX_PLAYERS) return 0;
-    const name = cleanName(rawName);
-    const hat = cleanHat(rawHat);
+    const name = cleanName(hello.name);
+    const look = cleanLook(hello);
     const seat = this.#spareSeat();
     const used = new Set([...this.members.values()].map((m) => m.color));
     let color = seat?.color ?? 0;
     while (used.has(color)) color = (color + 1) % MAX_PLAYERS;
     const id = seat?.id ?? this.nextId++;
-    if (seat) this.world.takeSeat(seat, { name, color, hat });
+    if (seat) this.world.takeSeat(seat, { name, color, ...look });
     this.members.set(id, {
-      id, name, color, hat, wins: 0, quietUntil: 0, skip: false, send,
+      id, name, color, ...look, wins: 0, quietUntil: 0, skip: false, send,
     });
     send(JSON.stringify({ t: 'welcome', id, code: this.code, pub: this.isPublic }));
     if (this.world) {
@@ -93,10 +102,8 @@ export class Room {
         world?.input(id, msg.k, msg.d);
         break;
       case 'use':
-        world?.requestUse(id, msg.k);
-        break;
-      case 'pulse':
-        world?.requestPulse(id);
+      case 'go':
+        world?.press(id, msg.k, msg.t);
         break;
       case 'haunt':
         world?.haunt(id, msg.x, msg.y);
@@ -111,10 +118,16 @@ export class Room {
         // Out, and done with watching the bots.
         member.skip = true;
         break;
-      case 'hat':
-        // Between rounds only: nobody changes their head mid-chase.
-        if (world) return;
-        member.hat = cleanHat(msg.n);
+      case 'look': {
+        const look = cleanLook(msg);
+        Object.assign(member, look);
+        world?.dress(id, look);
+        this.#announce();
+        break;
+      }
+      case 'mode':
+        if (this.isPublic || id !== this.host || world) return;
+        this.coop = msg.coop === true;
         this.#announce();
         break;
       case 'bots':
@@ -139,21 +152,24 @@ export class Room {
   }
 
   startRound() {
-    const players = [...this.members.values()].map(({ id, name, color, hat }) => ({ id, name, color, hat }));
-    const wanted = this.isPublic ? PUBLIC_FILL - players.length : this.bots;
+    const players = [...this.members.values()].map(card);
+    const wanted = this.isPublic ? (this.coop ? TEAM_FILL : VERSUS_FILL) - players.length : this.bots;
     const count = Math.max(0, Math.min(wanted, MAX_PLAYERS - players.length));
     const used = new Set(players.map((p) => p.color));
-    const offset = Math.floor(this.random() * BOT_NAMES.length);
+    const pick = (n) => Math.floor(this.random() * n);
+    const offset = pick(BOT_NAMES.length);
     for (let i = 0; i < count; i++) {
       let color = 0;
       while (used.has(color)) color++;
       used.add(color);
       const name = BOT_NAMES[(offset + i) % BOT_NAMES.length];
-      const hat = Math.floor(this.random() * HATS);
-      players.push({ id: this.nextId++, name, color, hat, bot: true });
+      // Someone nobody else is playing as, while there are such.
+      const free = CHARACTERS.map((_, ch) => ch).filter((ch) => players.every((p) => p.ch !== ch));
+      const ch = free.length ? free[pick(free.length)] : pick(CHARACTERS.length);
+      players.push({ id: this.nextId++, name, color, hat: pick(HATS), ch, bot: true });
     }
     if (!players.length) return;
-    this.world = new World({ seed: Math.floor(this.random() * 2 ** 31), players });
+    this.world = new World({ seed: pick(2 ** 31), players, coop: this.coop });
     this.phase = 'play';
     this.humansGone = 0;
     for (const m of this.members.values()) m.skip = false;
@@ -180,7 +196,7 @@ export class Room {
     this.phase = 'over';
     this.timer = RESULT_TICKS;
     const winner = this.members.get(this.world.standings()[0].id);
-    if (winner && this.world.players.length > 1) winner.wins++;
+    if (winner && !this.world.coop && this.world.players.length > 1) winner.wins++;
     this.#broadcast(this.#overMessage());
     this.#announce();
   }
@@ -190,9 +206,10 @@ export class Room {
     return JSON.stringify({
       t: 'round',
       seed: world.maze.seed,
+      coop: world.coop,
       start: world.start,
       eaten: [...world.eaten],
-      players: world.players.map(({ id, name, color, hat, bot }) => ({ id, name, color, hat, bot })),
+      players: world.players.map(card),
     });
   }
 
@@ -207,8 +224,10 @@ export class Room {
       gv: world.glitchStep,
       p: world.players.map(packPlayer),
       b: world.bugs.map(packBug),
-      tr: world.traps.map(({ id, x, y, by }) => [id, x, y, by]),
+      th: world.things.map(({ id, k, x, y, by, t }) => [id, k, x, y, by, t]),
       ev: world.event ? [world.event.kind, world.event.from, world.event.to] : 0,
+      sl: world.slow,
+      tl: world.lives,
       l: lead,
       dots,
       e: events,
@@ -218,9 +237,9 @@ export class Room {
   #overMessage() {
     return JSON.stringify({
       t: 'over',
+      coop: this.world.coop,
       next: this.isPublic ? Math.ceil(this.timer / TICK_RATE) : 0,
-      standings: this.world.standings().map(({ id, name, color, hat, bot, score, row, stats }) =>
-        ({ id, name, color, hat, bot, score, row, stats })),
+      standings: this.world.standings().map((p) => ({ ...card(p), score: p.score, row: p.row, stats: p.stats })),
       awards: giveAwards(this.world.players),
     });
   }
@@ -232,9 +251,10 @@ export class Room {
       pub: this.isPublic,
       phase: this.phase,
       host: this.host,
+      coop: this.coop,
       bots: this.bots,
       wait: this.phase === 'lobby' ? Math.ceil(this.timer / TICK_RATE) : 0,
-      members: [...this.members.values()].map(({ id, name, color, hat, wins }) => ({ id, name, color, hat, wins })),
+      members: [...this.members.values()].map((m) => ({ ...card(m), wins: m.wins })),
     }));
   }
 
