@@ -153,6 +153,84 @@ export function makeSounds(ctx, out) {
       tone('sawtooth', 700, 50, 0.45, 0.24 * v);
       tone('sine', 120, 38, 0.5, 0.5 * v);
     },
+    slam(v) {
+      tone('sine', 140, 620, 0.32, 0.34 * v);
+      noise(0.4, 0.2 * v, 400, 3200, { type: 'bandpass', attack: 0.1 });
+    },
+    vanish(v) {
+      noise(0.45, 0.3 * v, 5200, 380, { type: 'bandpass', q: 2 });
+      run([1175, 880, 587, 392], 'sine', 0.2, 0.11 * v, 0.05);
+    },
+    hole(v) {
+      tone('sine', 220, 28, 1.3, 0.5 * v, 0, 0.1);
+      tone('triangle', 660, 82, 1.2, 0.12 * v, 0.05, 0.1);
+      noise(1.1, 0.2 * v, 2600, 90, { type: 'bandpass', attack: 0.2, q: 3 });
+    },
+    laser(v) {
+      for (const delay of [0, 0.09, 0.18]) tone('sawtooth', 1900, 220, 0.16, 0.17 * v, delay);
+      noise(0.35, 0.14 * v, 7000, 900, { type: 'highpass' });
+    },
+    breath(v) {
+      tone('sawtooth', 120, 62, 0.8, 0.26 * v, 0, 0.06);
+      noise(0.95, 0.62 * v, 380, 2400, { type: 'bandpass', attack: 0.16, q: 0.7 });
+    },
+    vibes(v) { run([392, 494, 587, 740, 880], 'sine', 0.8, 0.12 * v, 0.09); },
+    dance(v) {
+      for (const beat of [0, 1, 2]) {
+        tone('sine', 150, 46, 0.18, 0.5 * v, beat * 0.17);
+        noise(0.09, 0.16 * v, 6000, 6000, { type: 'highpass', delay: beat * 0.17 + 0.085 });
+      }
+      run([659, 784, 988, 1319], 'square', 0.13, 0.09 * v, 0.127);
+    },
+    /** Caught: a bubble swells round you. */
+    bubble(v) {
+      tone('sine', 190, 760, 0.4, 0.3 * v, 0, 0.05);
+      tone('sine', 380, 950, 0.3, 0.1 * v, 0.1, 0.05);
+      noise(0.12, 0.2 * v, 1800, 300);
+    },
+    pop(v) {
+      tone('sine', 420, 1500, 0.07, 0.42 * v);
+      noise(0.07, 0.4 * v, 4200, 1600, { type: 'bandpass' });
+      run([784, 1047, 1319], 'triangle', 0.17, 0.18 * v, 0.07);
+    },
+    heart(v) { run([659, 831, 988, 1319, 1661], 'triangle', 0.24, 0.18 * v, 0.075); },
+    slow(v) {
+      tone('sawtooth', 520, 58, 1.2, 0.16 * v);
+      tone('sine', 260, 40, 1.4, 0.36 * v);
+    },
+    grow(v) { run([98, 131, 165, 196, 262], 'sawtooth', 0.2, 0.17 * v, 0.08, 1.05); },
+    trail(v) {
+      tone('sawtooth', 110, 880, 0.35, 0.15 * v, 0, 0.03);
+      tone('square', 220, 1760, 0.35, 0.06 * v, 0.03);
+    },
+    decoy(v) { run([988, 740, 988, 740, 1480], 'triangle', 0.07, 0.17 * v, 0.055); },
+    assemble(v) {
+      for (const f of [196, 294, 392]) tone('sawtooth', f, f, 0.24, 0.09 * v);
+      for (const f of [262, 392, 523, 659]) tone('sawtooth', f, f, 0.75, 0.09 * v, 0.24);
+    },
+    click(v) { run([1500, 1100, 1500], 'square', 0.03, 0.1 * v, 0.07); },
+    bang(v) {
+      noise(0.75, 0.8 * v, 1800, 70);
+      tone('sine', 130, 30, 0.6, 0.66 * v);
+      tone('square', 80, 38, 0.3, 0.13 * v);
+    },
+    fuse(v) { noise(1.7, 0.16 * v, 5200, 8200, { type: 'highpass', attack: 0.05 }); },
+    thunder(v) {
+      noise(0.16, 0.6 * v, 9000, 1800, { type: 'highpass' });
+      noise(0.85, 0.42 * v, 700, 80, { delay: 0.08 });
+      tone('sawtooth', 1700, 95, 0.22, 0.15 * v);
+    },
+    snap(v) {
+      noise(0.045, 0.75 * v, 3000, 2200, { type: 'bandpass' });
+      noise(1.5, 0.18 * v, 3000, 260, { type: 'bandpass', delay: 0.14, attack: 0.3 });
+      run([523, 494, 440, 392], 'sine', 0.55, 0.07 * v, 0.16);
+    },
+    roar(v) {
+      tone('sawtooth', 210, 68, 0.5, 0.3 * v, 0, 0.03);
+      tone('sawtooth', 223, 61, 0.5, 0.2 * v, 0.02, 0.03);
+      noise(0.4, 0.32 * v, 900, 260);
+    },
+    level(v) { run([523, 784, 1047, 1568], 'triangle', 0.32, 0.13 * v, 0.1); },
     freeze(v) {
       run([2093, 1760, 1397, 1175], 'sine', 0.18, 0.14 * v, 0.045);
       noise(0.25, 0.14 * v, 7000, 3000, { type: 'highpass' });

@@ -2,7 +2,7 @@ import {
   UNIT, W, PITCH, CELL_COLS, NONE, UP, TICK_RATE, ALIVE, DEAD, OUT, BUBBLED, START_LIVES, TEAM_LIVES,
   MOST_LIVES, MOVE_COST, POWER_TICKS, FREEZE_TICKS, RESPAWN_TICKS, INVULNERABLE_TICKS, COUNTDOWN_TICKS,
   BUBBLE_TICKS, TETHER, STREAK_GAP, STREAK_STEP, STREAK_MAX, STREAK_KEY, GOLD_RUSH, HAUNT_TICKS, HAUNT_GAP,
-  HUNTER, DROPPER, LURKER, DRIFTER, WORM, CRAWLER, MIMIC, FUSE, seconds,
+  HUNTER, DROPPER, LURKER, DRIFTER, WORM, CRAWLER, MIMIC, FUSE, seconds, ORBIT_REACH,
 } from './constants.js';
 import { Maze } from './maze.js';
 import { mulberry32 } from './rng.js';
@@ -19,7 +19,6 @@ import { thinkBot } from './bot.js';
 
 const HIT = 650; // units
 const GIANT_HIT = 1300;
-export const ORBIT_REACH = 1700; // of the cursors circling someone
 const POP = 1300; // near enough to pop a teammate's bubble
 const STOMP = 1.2; // tiles around a landing that get flattened
 const SPAWN_AHEAD = 30; // rows of maze populated ahead of the leader

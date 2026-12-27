@@ -157,12 +157,14 @@ export class Room {
     const count = Math.max(0, Math.min(wanted, MAX_PLAYERS - players.length));
     const used = new Set(players.map((p) => p.color));
     const pick = (n) => Math.floor(this.random() * n);
-    const offset = pick(BOT_NAMES.length);
+    const taken = new Set(players.map((p) => p.name.toLowerCase()));
+    const names = BOT_NAMES.filter((name) => !taken.has(name.toLowerCase()));
+    const offset = pick(names.length);
     for (let i = 0; i < count; i++) {
       let color = 0;
       while (used.has(color)) color++;
       used.add(color);
-      const name = BOT_NAMES[(offset + i) % BOT_NAMES.length];
+      const name = names[(offset + i) % names.length];
       // Someone nobody else is playing as, while there are such.
       const free = CHARACTERS.map((_, ch) => ch).filter((ch) => players.every((p) => p.ch !== ch));
       const ch = free.length ? free[pick(free.length)] : pick(CHARACTERS.length);

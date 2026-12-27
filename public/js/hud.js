@@ -1,14 +1,21 @@
 // Everything drawn over the maze during a round.
 import {
-  UNIT, TICK_RATE, ALIVE, OUT, PULSE_COST, START_LIVES, HAUNT_TICKS, STREAK_STEP, STREAK_MAX,
+  UNIT, TICK_RATE, ALIVE, OUT, BUBBLED, MOVE_COST, HAUNT_TICKS, START_LIVES, TEAM_LIVES, STREAK_STEP, STREAK_MAX,
   OVERCLOCK, BLACKOUT, GOLD_RUSH, SWARM, KEY_DROP,
 } from '../../shared/constants.js';
+import { slowed } from '../../shared/actors.js';
+import { CHARACTERS } from '../../shared/characters.js';
+import { WARNING } from '../../shared/happenings.js';
 import { ITEMS } from '../../shared/items.js';
+import { LEVELS } from '../../shared/levels.js';
 import { multiplier } from '../../shared/world.js';
-import { $, app, make, setText } from './app.js';
+import {
+  $, app, isMine, isShared, make, setText,
+} from './app.js';
 import { mood, play } from './audio.js';
-import { colorsOf } from './palette.js';
-import { ZONES, zoneOf } from './scene/board.js';
+import { career } from './hats.js';
+import { colorsOf, MOVE_COLORS } from './palette.js';
+import { LOOKS } from './scene/levels.js';
 import { PICTURES } from './studio.js';
 
 const EVENTS = {
@@ -21,47 +28,165 @@ const EVENTS = {
 const FEED_LINES = 4;
 const FEED_MS = 5000;
 const TRACK_ROWS = 34; // the least the height gauge covers
-const WORRY = 14; // rows from the glitch at which to start worrying
+const WORRY = 12; // rows from the glitch at which to start worrying
+const BARS = 5;
+const NOVICE = 3; // rounds for which the buttons are explained
+/** What to press for a move and for a special key, alone and as a pair. */
+const KEYS = [{ go: 'Space', use: 'E' }, { go: 'Enter', use: 'Shift' }];
 
-export const nameOf = (id, start = true) =>
-  (id === app.me ? (start ? 'You' : 'you') : app.scene.info.get(id)?.name || 'Someone');
+const mouse = matchMedia('(hover: hover) and (pointer: fine)');
+export const withKeys = () => mouse.matches;
+
+/** What to call someone. "You" only works while one person looks at the screen. */
+export function nameOf(id, start = true) {
+  if (isMine(id) && !isShared()) return start ? 'You' : 'you';
+  return app.scene.info.get(id)?.name || 'Someone';
+}
 export const colorOf = (id) => colorsOf(app.scene.info.get(id)?.color ?? 0);
 
+const children = (element, count) => {
+  while (element.children.length < count) element.append(make('i'));
+  while (element.children.length > count) element.lastChild.remove();
+  return [...element.children];
+};
+
+/** The buttons, streak and advice of one of the people on this device. */
+class Hand {
+  constructor(who, id, { studio, press, haunts }) {
+    Object.assign(this, {
+      who, id, studio, haunts,
+    });
+    this.el = $('hand').content.firstElementChild.cloneNode(true);
+    this.part = (name) => (this.parts[name] ??= this.el.querySelector(`.${name}`));
+    this.parts = {};
+    this.item = -1;
+    this.level = 1;
+    this.charged = false;
+    this.move = -1;
+    this.tipUntil = 0;
+    this.news = '';
+    setText(this.part('who'), isShared() ? app.scene.info.get(id).name : '');
+    this.part('who').style.background = colorOf(id).top;
+    setText(this.part('go-key'), KEYS[who].go);
+    setText(this.part('use-key'), KEYS[who].use);
+    children(this.part('streak-bar'), BARS);
+    press(this.part('go'), 'go', who);
+    press(this.part('use'), 'use', who);
+    $('hands').append(this.el);
+  }
+
+  tip(title, text, ms = 4200) {
+    this.news = [title, text];
+    this.tipUntil = performance.now() + ms;
+  }
+
+  /** What matters most right now. */
+  #advice(self, now) {
+    const { scene } = app;
+    if (self.st === BUBBLED) {
+      return self.bub > 0 ? ['Bubbled!', 'It can be popped in a moment.'] : ['You’re in a bubble.', 'Steer it to a teammate, who can pop it.'];
+    }
+    if (self.st === OUT) return isShared() && !scene.coop ? ['You’re out.', this.haunts(this.id, now)] : null;
+    const stuck = scene.coop && scene.players.find((p) => p.st === BUBBLED);
+    if (stuck) return [`${nameOf(stuck.id)} is in a bubble.`, 'Run into it to pop it.'];
+    return now < this.tipUntil ? this.news : null;
+  }
+
+  paint(self, now, label) {
+    const level = multiplier(self.str);
+    setText(this.part('streak-by'), `×${level}`);
+    const lit = level === STREAK_MAX ? BARS : ((self.str % STREAK_STEP) / STREAK_STEP) * BARS;
+    [...this.part('streak-bar').children].forEach((bit, i) => bit.classList.toggle('lit', i < lit));
+    this.el.classList.toggle('hot', level >= 3);
+    if (level > this.level) {
+      play('step', 1, level);
+      label(self, `×${level}`, '#ffd93b');
+    }
+    this.level = level;
+
+    const { move } = CHARACTERS[self.ch];
+    const go = this.part('go');
+    if (self.ch !== this.move) {
+      this.move = self.ch;
+      setText(this.part('go-name'), move);
+      go.style.setProperty('--tone', MOVE_COLORS[self.ch]);
+    }
+    const fill = self.charge / MOVE_COST;
+    go.style.setProperty('--fill', fill.toFixed(3));
+    go.classList.toggle('ready', fill >= 1);
+    if (fill >= 1 && !this.charged) {
+      play('charged');
+      if (career.rounds < NOVICE) this.tip(`${move} is ready.`, `${CHARACTERS[self.ch].text}${withKeys() ? ` Press ${KEYS[this.who].go}.` : ''}`);
+    }
+    this.charged = fill >= 1;
+
+    if (self.item !== this.item) {
+      const fresh = self.item > 0 && this.item >= 0;
+      this.item = self.item;
+      const use = this.part('use');
+      use.classList.toggle('ready', self.item > 0);
+      use.setAttribute('aria-label', self.item ? `Use ${ITEMS[self.item].name}` : 'No special key');
+      setText(this.part('use-name'), self.item ? ITEMS[self.item].name : '');
+      this.studio.icon(this.part('use-icon'), ...PICTURES.item(self.item));
+      if (fresh) {
+        use.animate?.([{ transform: 'scale(1.4) rotate(-10deg)' }, { transform: 'scale(1)' }], { duration: 380, easing: 'ease-out' });
+        const { name, text } = ITEMS[self.item];
+        this.tip(`${name}.`, `${text}${withKeys() ? ` Press ${KEYS[this.who].use}.` : ''}`);
+      }
+    }
+
+    this.el.classList.toggle('away', self.st !== ALIVE);
+    const advice = this.#advice(self, now);
+    const tip = this.part('tip');
+    tip.hidden = !advice;
+    if (!advice) return;
+    setText(this.part('tip-title'), advice[0]);
+    setText(this.part('tip-text'), advice[1]);
+  }
+}
+
 export class Hud {
-  constructor(studio) {
+  /** `press(element, button, who)` wires up the buttons on screen. */
+  constructor(studio, press) {
     this.studio = studio;
-    this.keys = matchMedia('(hover: hover) and (pointer: fine)');
-    $('lives').replaceChildren(...Array.from({ length: START_LIVES }, () => make('i')));
-    $('streak-bar').replaceChildren(...Array.from({ length: 5 }, () => make('i')));
+    this.press = press;
+    this.hands = [];
     this.chips = new Map(); // player id -> its marker on the height gauge
     this.reset();
   }
 
   reset() {
     this.banner = { text: '', until: 0 };
-    this.tipUntil = 0;
-    this.zone = 0;
+    this.level = -1; // the stretch of maze we last announced
     this.beeped = 0;
-    this.charged = false;
-    this.item = -1;
-    this.level = 1;
     this.eventKey = '';
     this.eventOn = false;
     this.ranksKey = '';
-    this.hauntAt = 0; // when we may next drop a bug
+    this.hauntAt = new Map(); // player id -> when they may next drop a bug
+    this.hands = [];
     this.chips.clear();
+    $('hands').replaceChildren();
     $('track').replaceChildren($('rise'));
     $('feed').replaceChildren();
-    $('tip').hidden = true;
     $('danger').style.opacity = 0;
   }
 
+  /** Give everyone on this device their buttons. */
+  seat() {
+    const kit = { studio: this.studio, press: this.press, haunts: (id, now) => this.#haunts(id, now) };
+    this.hands = app.scene.hands.map(({ id }, who) => new Hand(who, id, kit));
+  }
+
   /** Big words in the middle. */
-  say(text, { ms = 1400, note = false, tone = '#fff' } = {}) {
+  say(text, {
+    ms = 1500, note = false, tone = '#fff', sub = '',
+  } = {}) {
     if (this.banner.text !== text) {
-      $('banner').animate?.([{ transform: 'scale(0.6)' }, { transform: 'scale(1.12)' }, { transform: 'scale(1)' }], 200);
+      $('banner').animate?.([{ transform: 'scale(0.7)' }, { transform: 'scale(1.08)' }, { transform: 'scale(1)' }], 260);
     }
-    this.banner = { text, note, tone, until: performance.now() + ms };
+    this.banner = {
+      text, note, tone, sub, until: performance.now() + ms,
+    };
   }
 
   /** A line of news. Numbers in `parts` are players. */
@@ -81,112 +206,111 @@ export class Hud {
     setTimeout(() => li.remove(), FEED_MS);
   }
 
-  tip(title, text, ms = 3600) {
-    $('tip').replaceChildren(make('b', '', title), ` ${text}`);
-    $('tip').hidden = false;
-    this.tipUntil = performance.now() + ms;
+  /** Advice for everyone on this device. */
+  tip(...words) {
+    for (const hand of this.hands) hand.tip(...words);
   }
 
   flash(color) {
     $('flash').style.background = color;
-    $('flash').animate?.([{ opacity: 0.55 }, { opacity: 0 }], { duration: 320, easing: 'ease-out' });
+    $('flash').animate?.([{ opacity: 0.4 }, { opacity: 0 }], { duration: 380, easing: 'ease-out' });
   }
 
-  /** `target` is whoever the camera follows; `label` puts words over them. */
+  /** `target` is whoever the camera follows; `label` puts words over someone. */
   paint(target, now, label) {
     const { scene } = app;
-    const { self } = scene;
-    const out = !self || self.st === OUT;
-    const gap = (target.y - scene.glitch) / UNIT;
+    const { ours } = scene;
+    const running = ours.filter((p) => p.st !== OUT);
+    const out = !running.length;
+    // Whoever is lowest has the most to fear.
+    const lowest = running.reduce((a, b) => (b.y < a.y ? b : a), running[0] ?? target);
+    const gap = (lowest.y - scene.glitch) / UNIT;
     const danger = Math.max(0, Math.min(1, 1 - (gap - 3) / (WORRY - 3)));
 
-    $('stats').hidden = !self;
-    $('actions').hidden = out;
-    if (self) this.#own(self, now, label);
-    this.#ghost(out, target, now, self);
+    this.#stats(ours);
+    $('hands').hidden = out;
+    for (const hand of this.hands) {
+      const self = scene.player(hand.id);
+      if (self) hand.paint(self, now, label);
+    }
+    this.#ghost(out, target, now, ours);
     this.#gauge();
     this.#ranks();
     this.#event();
     this.#countdown();
+    this.#levels(running[0] ? Math.max(...running.map((p) => p.y)) / UNIT : target.y / UNIT);
 
-    setText($('margin'), gap < WORRY && !out && self.st === ALIVE ? `Glitch ${Math.max(0, Math.floor(gap))} below` : '');
-    $('margin').classList.toggle('close', gap < 7);
+    setText($('margin'), gap < WORRY && !out && lowest.st === ALIVE ? `Glitch ${Math.max(0, Math.floor(gap))} below` : '');
+    $('margin').classList.toggle('close', gap < 6);
     $('danger').style.opacity = out ? 0 : danger;
+    document.body.classList.toggle('slowed', slowed(scene));
     const on = scene.event && scene.tick >= scene.event.from ? scene.event.kind : 0;
-    mood({ playing: true, danger, fast: on === OVERCLOCK, dark: on === BLACKOUT });
-
-    if (now > this.tipUntil) $('tip').hidden = true;
+    mood({
+      playing: true, danger, fast: on === OVERCLOCK, dark: on === BLACKOUT, slow: slowed(scene), level: scene.maze.levelAt(target.y / UNIT),
+    });
   }
 
   paintBanner(now) {
-    const showing = now < this.banner.until ? this.banner.text : '';
-    setText($('banner'), showing);
+    const showing = now < this.banner.until;
+    setText($('banner-text'), showing ? this.banner.text : '');
+    setText($('banner-sub'), showing ? this.banner.sub ?? '' : '');
     $('banner').classList.toggle('note', !!this.banner.note);
     $('banner').style.color = this.banner.tone ?? '#fff';
   }
 
-  #own(self, now, label) {
-    const { top } = colorOf(app.me);
-    [...$('lives').children].forEach((pip, i) => {
-      pip.style.background = i < self.lives ? top : '';
-      pip.classList.toggle('gone', i >= self.lives);
+  /** Lives, points and height: the team's in co-op, or else your own. */
+  #stats(ours) {
+    const { scene } = app;
+    const { coop } = scene;
+    $('stats').hidden = !ours.length || (isShared() && !coop);
+    if ($('stats').hidden) return;
+    const [self] = ours;
+    const lives = coop ? scene.lives : self.lives;
+    children($('lives'), Math.max(lives, coop ? TEAM_LIVES : START_LIVES)).forEach((pip, i) => {
+      pip.style.background = i < lives ? (coop ? '#ff5f96' : colorOf(self.id).top) : '';
+      pip.classList.toggle('gone', i >= lives);
     });
-    $('lives').setAttribute('aria-label', `${self.lives} lives left`);
-    setText($('score'), self.score);
-    setText($('height'), self.row);
+    $('lives').classList.toggle('hearts', coop);
+    $('lives').setAttribute('aria-label', `${lives} ${coop ? 'team lives' : 'lives'} left`);
+    setText($('score-of'), coop ? 'Team score' : 'Score');
+    setText($('score'), coop ? scene.players.reduce((sum, p) => sum + p.score, 0) : self.score);
+    setText($('height'), coop ? Math.max(...scene.players.map((p) => p.row)) : self.row);
+  }
 
-    const level = multiplier(self.str);
-    setText($('streak-by'), `×${level}`);
-    const part = level === STREAK_MAX ? 5 : ((self.str % STREAK_STEP) / STREAK_STEP) * 5;
-    [...$('streak-bar').children].forEach((bit, i) => bit.classList.toggle('lit', i < part));
-    $('streak').classList.toggle('hot', level >= 3);
-    if (level > this.level) {
-      play('step', 1, level);
-      label(self, `×${level}`, '#ffd93b');
-    }
-    this.level = level;
+  #levels(row) {
+    const { maze, tick, start } = app.scene;
+    const n = maze.levelOf(row);
+    if (n <= this.level || tick < start + TICK_RATE * 1.4) return;
+    this.level = n;
+    const id = maze.levelAt(row);
+    this.say(LEVELS[id].name, {
+      note: true, ms: 3200, sub: LEVELS[id].hint, tone: LOOKS[id].signal,
+    });
+    if (n > 0) play('level');
+  }
 
-    const fill = self.charge / PULSE_COST;
-    const pulse = $('pulse');
-    pulse.style.setProperty('--fill', fill.toFixed(3));
-    pulse.classList.toggle('ready', fill >= 1);
-    if (fill >= 1 && !this.charged) play('charged');
-    this.charged = fill >= 1;
+  /** How long until someone who is out may drop another bug. */
+  #haunts(id, now) {
+    const wait = Math.ceil(((this.hauntAt.get(id) ?? 0) - now) / 1000);
+    return wait > 0 ? `Next bug in ${wait}` : `${withKeys() ? 'Click' : 'Tap'} the maze to drop a bug on them`;
+  }
 
-    if (self.item !== this.item) {
-      const fresh = self.item > 0 && this.item >= 0;
-      this.item = self.item;
-      const button = $('item');
-      button.classList.toggle('ready', self.item > 0);
-      button.setAttribute('aria-label', self.item ? `Use ${ITEMS[self.item].name}` : 'No special key');
-      setText($('item-name'), self.item ? ITEMS[self.item].name : '');
-      this.studio.icon($('item-icon'), ...PICTURES.item(self.item));
-      if (fresh) {
-        button.animate?.([{ transform: 'scale(1.5) rotate(-12deg)' }, { transform: 'scale(1)' }], { duration: 320, easing: 'ease-out' });
-        const { name, text } = ITEMS[self.item];
-        this.tip(`${name}.`, `${text}${this.keys.matches ? ' Press E.' : ''}`);
-      }
-    }
+  mayHaunt(id) {
+    return performance.now() >= (this.hauntAt.get(id) ?? 0);
+  }
 
-    const zone = zoneOf(self.row);
-    if (zone > this.zone) {
-      this.zone = zone;
-      this.say(ZONES[zone % ZONES.length].name, { note: true, ms: 1800 });
-    }
+  haunted(id) {
+    this.hauntAt.set(id, performance.now() + (HAUNT_TICKS / TICK_RATE) * 1000);
   }
 
   /** For whoever is out: whom they are watching, and how to be a nuisance. */
-  #ghost(out, target, now, self) {
+  #ghost(out, target, now, ours) {
     $('ghost').hidden = !out;
     if (!out) return;
-    setText($('watching'), `Watching ${app.scene.info.get(target.id)?.name ?? ''}`);
-    const wait = Math.ceil((this.hauntAt - now) / 1000);
-    $('skip').hidden = !self || app.scene.players.some((p) => p.st !== OUT && !app.scene.info.get(p.id)?.bot);
-    setText($('haunt'), !self ? '' : wait > 0 ? `Next bug in ${wait}` : `${this.keys.matches ? 'Click' : 'Tap'} the maze to drop a bug on them`);
-  }
-
-  haunted(now) {
-    this.hauntAt = now + (HAUNT_TICKS / TICK_RATE) * 1000;
+    const { info, players } = app.scene;
+    setText($('watching'), `Watching ${info.get(target.id)?.name ?? ''}`);
+    $('skip').hidden = !ours.length || players.some((p) => p.st !== OUT && !info.get(p.id)?.bot);
+    setText($('haunt'), ours.length ? this.#haunts(ours[0].id, now) : '');
   }
 
   #gauge() {
@@ -204,25 +328,30 @@ export class Hud {
         $('track').append(chip);
       }
       chip.style.background = colorOf(p.id).top;
-      chip.classList.toggle('me', p.id === app.me);
+      chip.classList.toggle('me', isMine(p.id));
+      chip.classList.toggle('afloat', p.st === BUBBLED);
       chip.hidden = p.st === OUT;
       chip.style.bottom = at(p.y / UNIT);
     }
   }
 
+  /** Who is still in it: by height, or in co-op by who has done the most. */
   #ranks() {
     const { scene } = app;
-    const sorted = [...scene.players].sort((a, b) => (a.st === OUT) - (b.st === OUT) || b.row - a.row);
-    const key = sorted.map((p) => `${p.id}:${p.lives}:${nameOf(p.id)}`).join();
+    const { coop, info } = scene;
+    const sorted = [...scene.players].sort((a, b) => (coop
+      ? b.score - a.score
+      : (a.st === OUT) - (b.st === OUT) || b.row - a.row));
+    const key = sorted.map((p) => `${p.id}:${coop ? p.score : p.lives}:${p.st}:${info.get(p.id)?.name}`).join();
     if (key === this.ranksKey) return;
     this.ranksKey = key;
     $('ranks').replaceChildren(...sorted.map((p) => {
-      const li = make('li', `${p.id === app.me ? 'me' : ''} ${p.st === OUT ? 'out' : ''}`);
+      const li = make('li', [isMine(p.id) && 'me', p.st === OUT && 'out', p.st === BUBBLED && 'afloat'].filter(Boolean).join(' '));
       const chip = make('span', 'chip');
       chip.style.background = colorOf(p.id).top;
-      const pips = make('span', 'pips');
-      pips.append(...Array.from({ length: Math.max(0, p.lives) }, () => make('i')));
-      li.append(chip, make('span', 'name', scene.info.get(p.id)?.name), pips);
+      const detail = make('span', coop ? 'points' : 'pips', coop ? (p.st === BUBBLED ? 'bubble!' : String(p.score)) : '');
+      if (!coop) children(detail, Math.max(0, p.lives));
+      li.append(chip, make('span', 'name', info.get(p.id)?.name), detail);
       return li;
     }));
   }
@@ -241,7 +370,7 @@ export class Hud {
       setText($('event-name'), name);
       setText($('event-text'), text);
       box.style.setProperty('--tone', color);
-      box.animate?.([{ transform: 'translate(-50%, -140%)' }, { transform: 'translate(-50%, 0)' }], { duration: 260, easing: 'ease-out' });
+      box.animate?.([{ transform: 'translate(-50%, -140%)' }, { transform: 'translate(-50%, 0)' }], { duration: 320, easing: 'ease-out' });
       play('alarm');
     }
     if (on && !this.eventOn) {
@@ -251,7 +380,7 @@ export class Hud {
       if (event.kind === GOLD_RUSH) play('coin');
     }
     box.classList.toggle('on', on);
-    const left = on ? (event.to - tick) / (event.to - event.from) : 1 - (event.from - tick) / (2.5 * TICK_RATE);
+    const left = on ? (event.to - tick) / (event.to - event.from) : 1 - (event.from - tick) / WARNING;
     $('event-bar').style.width = `${(Math.max(0, Math.min(1, left)) * 100).toFixed(1)}%`;
   }
 
@@ -267,7 +396,7 @@ export class Hud {
     } else if (this.beeped > 0) {
       this.beeped = 0;
       play('go');
-      this.say('Climb!', { ms: 900 });
+      this.say('Climb!', { ms: 1000 });
     }
   }
 }

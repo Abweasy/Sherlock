@@ -11,13 +11,16 @@ export const HATS = [
   { name: 'Traffic cone', stat: 'keys', goal: 15, how: 'Use 15 special keys' },
   { name: 'Top hat', stat: 'wins', goal: 1, how: 'Win a round' },
   { name: 'Wizard hat', stat: 'streak', goal: 50, how: 'Eat 50 dots in a row' },
-  { name: 'Antenna', stat: 'row', goal: 200, how: 'Reach height 200' },
+  { name: 'Antenna', stat: 'row', goal: 150, how: 'Reach height 150' },
   { name: 'Rubber duck', stat: 'bugs', goal: 50, how: 'Squash 50 bugs' },
-  { name: 'Halo', stat: 'wins', goal: 5, how: 'Win 5 rounds' },
+  { name: 'Halo', stat: 'revives', goal: 10, how: 'Pop 10 teammates’ bubbles' },
 ];
 
-const EMPTY = { rounds: 0, wins: 0, bugs: 0, keys: 0, leaps: 0, streak: 0, row: 0 };
-const TOTALS = ['bugs', 'keys', 'leaps']; // added up over rounds; the others keep the best
+/** `row` is the highest climb of all, and `team` the highest in co-op. */
+const EMPTY = {
+  rounds: 0, wins: 0, bugs: 0, keys: 0, leaps: 0, revives: 0, streak: 0, row: 0, team: 0,
+};
+const TOTALS = ['bugs', 'keys', 'leaps', 'revives']; // added up over rounds; the others keep the best
 
 function load() {
   try {
@@ -32,22 +35,23 @@ export const career = load();
 export const progress = (n) => Math.min(career[HATS[n].stat] ?? 0, HATS[n].goal ?? 0);
 export const unlocked = (n) => !HATS[n].stat || career[HATS[n].stat] >= HATS[n].goal;
 
-/** Add a finished round. Returns the hats it earned and whether it set a new height. */
-export function finishRound({ row, stats }, won) {
+/**
+ * Add a finished round, as played by everyone on this device. `height` is how
+ * far the whole team came, in co-op. Returns the hats it earned and whether it
+ * was the highest climb so far.
+ */
+export function finishRound(players, { won, height = 0 }) {
   const before = HATS.map((_, n) => unlocked(n));
-  const record = career.rounds > 0 && row > career.row;
+  const row = Math.max(...players.map((p) => p.row));
+  const record = height ? career.team > 0 && height > career.team : career.row > 0 && row > career.row;
   career.rounds++;
   if (won) career.wins++;
-  for (const key of TOTALS) career[key] += stats[key];
-  career.streak = Math.max(career.streak, stats.streak);
+  for (const { stats } of players) {
+    for (const key of TOTALS) career[key] += stats[key];
+    career.streak = Math.max(career.streak, stats.streak);
+  }
   career.row = Math.max(career.row, row);
+  career.team = Math.max(career.team, height);
   store.set('career', JSON.stringify(career));
   return { record, hats: HATS.map((_, n) => n).filter((n) => unlocked(n) && !before[n]) };
 }
-
-/** The hat being worn, which is always one that has been earned. */
-export function wornHat() {
-  const n = Number(store.get('hat')) || 0;
-  return HATS[n] && unlocked(n) ? n : 0;
-}
-export const wearHat = (n) => store.set('hat', n);

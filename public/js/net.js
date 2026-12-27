@@ -47,7 +47,7 @@ export function connectLocal({ people, bots, coop }, { onMessage }) {
   let owed = 0;
   const loop = setInterval(() => {
     const now = performance.now();
-    if (!paused) owed = Math.min(owed + now - last, 250);
+    if (!paused) owed = Math.min(owed + now - last, 500);
     last = now;
     for (; owed >= TICK_MS; owed -= TICK_MS) room.tick();
   }, TICK_MS / 2);

@@ -6,6 +6,9 @@ export { THREE };
 
 /* ---- shapes; all are centred unless they say otherwise ---- */
 
+/** One with sharp edges. */
+export const brick = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+
 /** A box with rounded edges. */
 export function box(w, h, d, r = 0.05, seg = 1) {
   r = Math.min(r, w / 2, h / 2, d / 2);
@@ -106,6 +109,63 @@ export function rod(points, from, to = from, sides = 6, steps = 10) {
   return g;
 }
 
+/**
+ * A piece of cloth hanging from y = 0, facing -z, seen from both sides. It
+ * flares from one width to another and falls in `folds`, `deep` tiles deep.
+ */
+export function cloth(top, bottom, length, { folds = 2, deep = 0.05, across = 14, down = 6 } = {}) {
+  const at = [];
+  const index = [];
+  for (let j = 0; j <= down; j++) {
+    const v = j / down;
+    const half = (top + (bottom - top) * v) / 2;
+    for (let i = 0; i <= across; i++) {
+      const u = (i / across) * 2 - 1;
+      at.push(u * half, -v * length, Math.sin(u * folds * Math.PI + v) * deep * (0.35 + v) - (1 - u * u) * 0.05);
+    }
+  }
+  const row = across + 1;
+  for (let j = 0; j < down; j++) {
+    for (let i = 0; i < across; i++) {
+      const a = j * row + i;
+      index.push(a, a + 1, a + row, a + 1, a + row + 1, a + row);
+    }
+  }
+  // A second skin just inside, facing the other way.
+  const count = at.length / 3;
+  const inside = index.length;
+  for (let i = 0; i < count * 3; i += 3) at.push(at[i], at[i + 1], at[i + 2] + 0.012);
+  for (let i = 0; i < inside; i += 3) index.push(count + index[i], count + index[i + 2], count + index[i + 1]);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(at, 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
+}
+
+/** Shade a shape smoothly wherever its faces meet at less than `crease` radians. */
+export function soften(shape, crease = 0.9) {
+  const g = shape.index ? shape.toNonIndexed() : shape;
+  g.computeVertexNormals(); // one per face, since nothing is shared
+  const { position, normal } = g.attributes;
+  const meet = new Map();
+  const n = new THREE.Vector3();
+  for (let i = 0; i < position.count; i++) {
+    const key = [0, 1, 2].map((a) => Math.round(position.getComponent(i, a) * 1e4)).join();
+    if (!meet.has(key)) meet.set(key, []);
+    meet.get(key).push({ i, face: new THREE.Vector3().fromBufferAttribute(normal, i) });
+  }
+  for (const corner of meet.values()) {
+    for (const { i, face } of corner) {
+      n.set(0, 0, 0);
+      for (const other of corner) if (face.dot(other.face) > Math.cos(crease)) n.add(other.face);
+      n.normalize();
+      normal.setXYZ(i, n.x, n.y, n.z);
+    }
+  }
+  return g;
+}
+
 /** Pixel art pushed out into blocks. Lies flat, reading from above. `grow` fattens it. */
 export function relief(rows, size, height, grow = 0) {
   const across = rows[0].length;
@@ -133,11 +193,17 @@ const FONT = {
 
 /** A letter as rows of pixels. Accents are dropped; anything unknown is a smile. */
 export function glyph(char) {
+  if (char === ' ') return Array(7).fill('     ');
   const plain = char.normalize('NFD')[0]?.toUpperCase();
   const rows = FONT[plain];
   if (!rows) return ['     ', '#   #', '     ', '#   #', ' ### ', '     '];
   return [...rows].map((c) => [16, 8, 4, 2, 1].map((bit) => (parseInt(c, 32) & bit ? '#' : ' ')).join(''));
 }
+
+/** A word in the same letters, as wide as `width`. */
+export const lettering = (text, width, height, grow = 0) => relief(
+  [0, 1, 2, 3, 4, 5, 6].map((j) => [...text].map((c) => glyph(c)[j] ?? '     ').join(' ')), width, height, grow,
+);
 
 /* ---- welding ---- */
 
@@ -164,6 +230,7 @@ export class Kit {
     this.index = [];
   }
 
+  /** `shape` may be a list, or the geometry of a finished model. */
   add(shape, color, {
     at = [0, 0, 0], turn = [0, 0, 0], size = 1,
     rough = 0.45, metal = 0, glow = 0, phase = 0, beat = 0,
@@ -176,7 +243,7 @@ export class Kit {
     else scaling.set(...size);
     matrix.compose(vector.set(...at), quaternion.setFromEuler(euler.set(...turn)), scaling);
     turnMatrix.getNormalMatrix(matrix);
-    const { position, normal } = shape.attributes;
+    const { position, normal, aTint, aFinish } = shape.attributes;
     const base = this.at.length / 3;
     const flip = matrix.determinant() < 0;
     const { r, g, b } = colour.set(color).convertLinearToSRGB();
@@ -187,6 +254,12 @@ export class Kit {
       this.at.push(vector.x, vector.y, vector.z);
       vector.fromBufferAttribute(normal, i).applyMatrix3(turnMatrix).normalize();
       this.normal.push(vector.x, vector.y, vector.z);
+      if (aTint) {
+        // Part of a finished model: it keeps its own colours.
+        this.tint.push(...aTint.array.subarray(i * 4, i * 4 + 4));
+        this.finish.push(...aFinish.array.subarray(i * 4, i * 4 + 4));
+        continue;
+      }
       this.tint.push(byte(r), byte(g), byte(b), byte(glow));
       this.finish.push(byte(rough), byte(metal), byte(phase), byte(swing));
     }
@@ -222,6 +295,34 @@ export class Kit {
     return toGeometry(this.model());
   }
 }
+
+/** `n` places along a line, `step` apart and centred on 0. */
+export const span = (n, step) => Array.from({ length: n }, (_, i) => (i - (n - 1) / 2) * step);
+
+/**
+ * Something to decorate the maze with, built when first asked for. `turns` is
+ * for things that look right whichever way they face.
+ */
+export function prop(make, { turns = false } = {}) {
+  let model = null;
+  const get = () => {
+    if (!model) {
+      const k = new Kit();
+      make(k);
+      model = k.model();
+    }
+    return model;
+  };
+  get.turns = turns;
+  return get;
+}
+
+/** Several of those in one place: each is [prop, x, z, size, yaw]. */
+export const cluster = (list, options) => prop((k) => {
+  for (const [make, x, z, size = 1, yaw = 0] of list) {
+    k.add(toGeometry(make()), '#ffffff', { at: [x, 0, z], size, turn: [0, yaw, 0] });
+  }
+}, options);
 
 export function toGeometry({ at, normal, tint, finish, index }) {
   const g = new THREE.BufferGeometry();

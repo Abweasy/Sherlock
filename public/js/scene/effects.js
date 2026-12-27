@@ -1,10 +1,18 @@
-// Short-lived things: cubes flying about, shock waves, beams of light.
+// Short-lived things: cubes flying about, shock waves, beams, flames, lightning
+// and little signs that float up.
 import { DX, DY, W } from '../../../shared/constants.js';
-import { THREE } from './kit.js';
-import { glowMaterial } from './material.js';
+import { heart } from './cast.js';
+import {
+  Kit, THREE, glyph, relief,
+} from './kit.js';
+import { NOISE, glowMaterial, solidMaterial } from './material.js';
 
 const CUBES = 700;
 const GRAVITY = 16;
+const TURN = [0, -Math.PI / 2, Math.PI, Math.PI / 2]; // up, right, down, left
+const SIGNS = 24; // of a kind
+const SIGN_SECONDS = 1.5;
+const NOTE = ['  #####', '  #   #', '  #   #', '  #   #', '### ###', '### ###'];
 
 const flat = () => new THREE.PlaneGeometry(2, 2).rotateX(-Math.PI / 2);
 
@@ -72,7 +80,7 @@ export class Effects {
         float band = smoothstep(front - 0.28, front, r) * (1.0 - smoothstep(front, front + 0.015, r));
         float bits = 0.7 + 0.3 * step(0.5, fract(atan(vAt.y - 0.5, vAt.x - 0.5) * 12.0));
         float fill = 0.16 * (1.0 - smoothstep(0.0, front, r)) ;
-        gl_FragColor = vec4(uTone * (band * bits * 1.8 + fill) * (1.0 - uAge), 1.0);
+        gl_FragColor = vec4(uTone * (band * bits * 1.3 + fill) * (1.0 - uAge), 1.0);
       }`, tone(), { depthTest: false })));
     this.pillars = new Pool(this.group, 10, () => new THREE.Mesh(
       new THREE.CylinderGeometry(1, 1, 1, 24, 1, true).translate(0, 0.5, 0),
@@ -84,7 +92,7 @@ export class Effects {
           gl_FragColor = vec4(uTone * pow(1.0 - vAt.y, 1.6) * lines * (1.0 - uAge) * 1.3, 1.0);
         }`, tone(), { side: THREE.DoubleSide }),
     ));
-    this.beams = new Pool(this.group, 6, () => new THREE.Mesh(
+    this.beams = new Pool(this.group, 12, () => new THREE.Mesh(
       new THREE.CylinderGeometry(1, 1, 1, 12, 1, true).rotateX(Math.PI / 2).translate(0, 0, 0.5),
       glowMaterial(/* glsl */`
         uniform float uAge;
@@ -96,12 +104,78 @@ export class Effects {
           gl_FragColor = vec4(color * (1.0 - uAge * uAge), 1.0);
         }`, tone()),
     ));
+    // Three sheets of flame, one over the other, that start at a mouth.
+    const sheet = (height, wide) => new THREE.PlaneGeometry(wide, 1).rotateX(-Math.PI / 2).translate(0, height, -0.5);
+    const flames = [sheet(0.3, 0.8), sheet(0.62, 1), sheet(1, 0.7)];
+    this.breaths = flames.map((geometry) => new Pool(this.group, 3, () => new THREE.Mesh(geometry, glowMaterial(/* glsl */`
+      uniform float uAge;
+      ${NOISE}
+      void main() {
+        float along = vAt.y;
+        float across = abs(vAt.x - 0.5) * 2.0 / mix(0.16, 1.0, pow(along, 0.6));
+        float front = min(1.0, uAge * 4.5);
+        float tail = max(0.0, uAge * 1.7 - 0.7);
+        vec2 p = vec2(vSpot.x + vSpot.z, vSpot.x - vSpot.z) * 1.1;
+        float n = noise(p + uTime * vec2(5.0, 3.0)) * 0.6 + noise(p * 2.3 - uTime * 9.0 + vSpot.y * 5.0) * 0.4;
+        float body = smoothstep(1.0, 0.25, across + n * 0.55) * smoothstep(front, front - 0.14, along + n * 0.08) * smoothstep(tail - 0.2, tail + 0.1, along);
+        float hot = body * (1.25 - along * 0.6) * (0.5 + n);
+        vec3 color = mix(vec3(1.0, 0.12, 0.02), vec3(1.0, 0.75, 0.22), smoothstep(0.25, 0.8, hot));
+        gl_FragColor = vec4(color * hot * 1.5, 1.0);
+      }`, { uAge: { value: 0 } }))));
+    this.bolts = new Pool(this.group, 8, () => new THREE.Mesh(
+      new THREE.PlaneGeometry(1.5, 1, 1, 1).rotateX(-Math.PI / 2).translate(0, 0, 0.5),
+      glowMaterial(/* glsl */`
+        uniform float uAge;
+        uniform float uLength;
+        uniform vec3 uTone;
+        ${NOISE}
+        void main() {
+          float along = vAt.y * uLength;
+          float beat = floor(uTime * 24.0);
+          float pin = smoothstep(0.0, 0.5, along) * smoothstep(0.0, 0.5, uLength - along);
+          float path = ((noise(vec2(along * 2.2, beat * 3.7)) - 0.5) * 0.55 + (noise(vec2(along * 6.0, beat * 1.9 + 40.0)) - 0.5) * 0.25) * pin;
+          float off = abs((vAt.x - 0.5) - path) * 1.5;
+          float core = smoothstep(0.055, 0.02, off);
+          float halo = 0.045 / (off + 0.05) - 0.06;
+          gl_FragColor = vec4((vec3(1.0) * core * 1.4 + uTone * max(0.0, halo)) * (1.0 - uAge * uAge), 1.0);
+        }`, { ...tone(), uLength: { value: 1 } }, { depthTest: false }),
+    ));
+    this.blasts = new Pool(this.group, 5, () => new THREE.Mesh(
+      new THREE.SphereGeometry(1, 28, 18),
+      glowMaterial(/* glsl */`
+        uniform float uAge;
+        uniform vec3 uTone;
+        ${NOISE}
+        void main() {
+          float facing = abs(dot(normalize(vNormalView), normalize(vToEye)));
+          float n = noise(vAt * vec2(16.0, 9.0) + uTime * 2.0);
+          float holes = smoothstep(uAge * 1.3 - 0.25, uAge * 1.3 + 0.1, n);
+          vec3 color = mix(uTone, vec3(1.0, 0.95, 0.75), pow(1.0 - uAge, 3.0));
+          gl_FragColor = vec4(color * (0.35 + facing * 0.75) * holes * (1.0 - uAge) * 1.6, 1.0);
+        }`, tone()),
+    ));
+    this.pools = [this.rings, this.pillars, this.beams, ...this.breaths, this.bolts, this.blasts];
+
+    const solid = solidMaterial();
+    const stand = { turn: [Math.PI / 2 - 0.5, 0, 0], glow: 0.55 };
+    this.signs = Object.fromEntries(Object.entries({
+      note: new Kit().add(relief(NOTE, 0.5, 0.09), '#ff8fd0', stand).geometry(),
+      sleep: new Kit().add(relief(glyph('Z'), 0.42, 0.09), '#bcd8ff', stand).geometry(),
+      heart: new Kit().add(heart(), '#ffffff', { size: 0.55, turn: [-0.5, 0, 0], glow: 0.2 }).geometry(),
+    }).map(([name, geometry]) => {
+      const mesh = new THREE.InstancedMesh(geometry, solid, SIGNS);
+      mesh.frustumCulled = false;
+      mesh.count = 0;
+      this.group.add(mesh);
+      return [name, { mesh, list: [] }];
+    }));
   }
 
   clear() {
     this.bits.length = 0;
     this.shake = 0;
-    for (const pool of [this.rings, this.pillars, this.beams]) pool.step(1e3);
+    for (const pool of this.pools) pool.step(1e3);
+    for (const { list } of Object.values(this.signs)) list.length = 0;
   }
 
   jolt(amount) {
@@ -148,6 +222,51 @@ export class Effects {
     });
   }
 
+  /** A note, a Z or a heart, drifting up from somewhere. */
+  sign(x, y, what, height = 1.1) {
+    const { list } = this.signs[what];
+    if (list.length < SIGNS) list.push({ x, y, height, age: 0, sway: Math.random() * 6 });
+  }
+
+  /** Fire from a mouth. `width` is how far it reaches to either side at the end. */
+  breathe(x, y, dir, length, width) {
+    for (const pool of this.breaths) {
+      pool.play(1.05, (mesh) => {
+        mesh.position.set(x, 0, -y);
+        mesh.rotation.y = TURN[dir];
+        mesh.scale.set(width * 2.3, 1, length + 0.8);
+      });
+    }
+    for (let i = 1; i <= length; i += 2) {
+      this.burst(x + DX[dir] * i, y + DY[dir] * i, ['#ff7a1c', '#ffd93b', '#5a2a1a'], 5, {
+        speed: 1.5 + i * 0.3, up: 5, size: 0.13, life: 0.8,
+      });
+    }
+  }
+
+  /** Lightning from one spot to another. */
+  bolt(from, to, color) {
+    const dx = to[0] - from[0];
+    if (Math.abs(dx) > W / 2) return; // round the sides of the maze: nothing to see
+    this.bolts.play(0.5, (mesh, u) => {
+      mesh.position.set(from[0], 0.75, -from[1]);
+      mesh.lookAt(to[0], 0.75, -to[1]);
+      u.uLength.value = Math.max(0.5, Math.hypot(dx, to[1] - from[1]));
+      mesh.scale.set(1, 1, u.uLength.value);
+      u.uTone.value.set(color);
+    });
+  }
+
+  /** A fireball. */
+  blast(x, y, color, radius) {
+    this.blasts.play(0.55, (mesh, u) => {
+      mesh.position.set(x, 0.2, -y);
+      mesh.scale.setScalar(radius);
+      mesh.userData.radius = radius;
+      u.uTone.value.set(color);
+    });
+  }
+
   ray(x, y, dir, length, color) {
     const reach = length + 0.4;
     this.beams.play(0.42, (mesh, u) => {
@@ -168,7 +287,9 @@ export class Effects {
 
   step(seconds) {
     this.shake *= Math.exp(-seconds * 9);
-    for (const pool of [this.rings, this.pillars, this.beams]) pool.step(seconds);
+    for (const pool of this.pools) pool.step(seconds);
+    for (const { mesh, life, age } of this.blasts.live) mesh.scale.setScalar(mesh.userData.radius * (1 - 0.75 * (1 - age / life) ** 4));
+    this.#floatSigns(seconds);
     const { dummy } = this;
     let n = 0;
     this.bits = this.bits.filter((b) => {
@@ -209,5 +330,26 @@ export class Effects {
     this.cubes.instanceMatrix.needsUpdate = true;
     this.cubes.instanceColor.needsUpdate = true;
   }
-}
 
+  #floatSigns(seconds) {
+    const { dummy } = this;
+    dummy.rotation.set(0, 0, 0);
+    for (const sign of Object.values(this.signs)) {
+      let n = 0;
+      sign.list = sign.list.filter((s) => {
+        s.age += seconds;
+        const t = s.age / SIGN_SECONDS;
+        if (t >= 1) return false;
+        dummy.position.set(s.x + 0.22 * Math.sin(s.sway + t * 5), s.height + t * 1.5, -s.y);
+        dummy.rotation.z = 0.25 * Math.sin(s.sway + t * 7);
+        dummy.scale.setScalar(Math.min(1, t * 6) * Math.min(1, (1 - t) * 3));
+        dummy.updateMatrix();
+        sign.mesh.setMatrixAt(n++, dummy.matrix);
+        return true;
+      });
+      sign.mesh.count = n;
+      sign.mesh.visible = n > 0;
+      sign.mesh.instanceMatrix.needsUpdate = true;
+    }
+  }
+}

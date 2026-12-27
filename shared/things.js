@@ -10,7 +10,7 @@ import {
 const MOST = 40;
 const TRAP_REACH = 0.6; // tiles
 const TRAP_TICKS = seconds(2);
-const BANG_REACH = 3.2;
+export const BANG_REACH = 3.2;
 const SWALLOW = 0.4;
 const LASTS = { [DECOY]: DECOY_TICKS, [HOLE]: HOLE_TICKS, [FUSE]: FUSE_TICKS };
 

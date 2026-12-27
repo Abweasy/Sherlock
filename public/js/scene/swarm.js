@@ -1,42 +1,17 @@
 // All the bugs, drawn as crowds: one call per species however many there are.
 import {
-  UNIT, NONE, DROPPER, LURKER, WORM, CRAWLER, HUNTER, DRIFTER, HOP_WAIT, HOP_TICKS,
+  UNIT, NONE, DROPPER, LURKER, WORM, CRAWLER, HUNTER, DRIFTER, MIMIC, HOP_WAIT, HOP_TICKS,
 } from '../../../shared/constants.js';
-import { tileAt, wrapDelta } from '../../../shared/actors.js';
+import {
+  dancing, distance, holeAround, tileAt, wrapDelta,
+} from '../../../shared/actors.js';
 import { tunnel, turnTowards, YAW } from './avatar.js';
 import { bug } from './cast.js';
+import { Crowd } from './crowd.js';
 import { Kit, THREE, glyph, relief } from './kit.js';
 import { glowMaterial, solidMaterial } from './material.js';
 
 const PI = Math.PI;
-const CROWD = 40;
-
-class Crowd {
-  constructor(group, geometry, material, size = CROWD) {
-    this.mesh = new THREE.InstancedMesh(geometry.clone(), material, size);
-    this.size = size;
-    this.mood = new THREE.InstancedBufferAttribute(new Float32Array(size * 4), 4);
-    this.mesh.geometry.setAttribute('aMood', this.mood);
-    this.mesh.frustumCulled = false;
-    this.mesh.castShadow = true;
-    group.add(this.mesh);
-    this.count = 0;
-  }
-
-  add(matrix, phase = 0, fear = 0, heat = 0) {
-    if (this.count === this.size) return;
-    this.mood.setXYZW(this.count, phase, fear, heat, 0);
-    this.mesh.setMatrixAt(this.count++, matrix);
-  }
-
-  finish() {
-    this.mesh.count = this.count;
-    this.mesh.visible = this.count > 0;
-    this.mesh.instanceMatrix.needsUpdate = true;
-    this.mood.needsUpdate = true;
-    this.count = 0;
-  }
-}
 
 export class Swarm {
   constructor() {
@@ -46,6 +21,7 @@ export class Swarm {
     this.crowds = {
       [HUNTER]: crowd(HUNTER), [DROPPER]: crowd(DROPPER, 0, 60), [DRIFTER]: crowd(DRIFTER),
       [LURKER]: crowd(LURKER), asleep: crowd(LURKER, 1), [WORM]: crowd(WORM), part: crowd(WORM, 1, 120), [CRAWLER]: crowd(CRAWLER),
+      [MIMIC]: crowd(MIMIC), sitting: crowd(MIMIC, 1),
     };
     const mark = new Kit().add(relief(glyph('!'), 0.62, 0.14), '#ffe14d', { turn: [PI / 2 - 0.5, 0, 0], glow: 0.8 });
     this.alerts = new Crowd(this.group, mark.geometry(), material, 12);
@@ -82,8 +58,13 @@ export class Swarm {
     crowd.add(this.pose.matrix, phase, fear, heat);
   }
 
-  /** `fear` turns them blue: they are edible right now. */
-  update(scene, { time, seconds, fear, low, high }) {
+  /**
+   * `scared` turns them all blue, which means that they can be eaten right now;
+   * dancers are too. `sign(x, y, what)` floats a little symbol up from one.
+   */
+  update(scene, {
+    time, seconds, scared, low, high, sign,
+  }) {
     const { crowds } = this;
     let targets = 0;
     const seen = new Set();
@@ -92,9 +73,11 @@ export class Swarm {
       const y = at.y / UNIT;
       if (y < low - 6 || y > high + 6) continue;
       seen.add(b.id);
-      const { x, size } = tunnel(at.x / UNIT);
+      const spot = tunnel(at.x / UNIT);
+      const { x } = spot;
+      let { size } = spot;
       let m = this.memory.get(b.id);
-      if (!m) this.memory.set(b.id, (m = { yaw: YAW[at.face], phase: b.id * 0.37, x, y }));
+      if (!m) this.memory.set(b.id, (m = { yaw: YAW[at.face], phase: b.id * 0.37, x, y, sign: 0 }));
       const step = Math.hypot(x - m.x, y - m.y);
       if (step < 2) m.phase += step * 1.5;
       m.x = x;
@@ -105,9 +88,51 @@ export class Swarm {
         const dx = wrapDelta(at.x, to.x);
         if (dx || to.y !== at.y) facing = Math.atan2(dx, at.y - to.y);
       }
-      m.yaw = turnTowards(m.yaw, facing, 1 - Math.exp(-seconds / 0.09));
+      // On the way into a black hole everything spins, and shrinks.
+      const hole = holeAround(scene, b);
+      if (hole) {
+        facing = m.yaw + seconds * 14;
+        size *= Math.min(1, 0.15 + distance(b, hole) / (2.4 * UNIT));
+        m.yaw = facing;
+      }
+      m.yaw = turnTowards(m.yaw, facing, 1 - Math.exp(-seconds / 0.12));
+
+      const dance = scene.tick > scene.start && dancing(scene, b);
+      const asleep = b.nap > 0;
+      const fear = scared || dance ? 1 : 0;
+      if ((dance || asleep) && (m.sign -= seconds) < 0) {
+        m.sign = 0.5 + Math.random() * 0.8;
+        sign(x, y, dance ? 'note' : 'sleep');
+      }
+      if (dance && b.k !== WORM && b.k !== CRAWLER) {
+        // Everybody hops to the same beat.
+        const beat = time * 1.87 * PI;
+        const crowd = b.k === MIMIC && b.z === 0 ? crowds.sitting : crowds[b.k];
+        this.#put(crowd, x, y, Math.abs(Math.sin(beat)) * 0.32, m.yaw + Math.sin(beat) * 0.7, size * (1 + 0.1 * Math.cos(beat * 2)), beat * 0.3, fear, 0, Math.sin(beat * 0.5) * 0.15);
+        continue;
+      }
+      if (asleep && b.k !== WORM) {
+        const crowd = b.k === LURKER ? crowds.asleep : b.k === MIMIC && b.z === 0 ? crowds.sitting : crowds[b.k];
+        this.#put(crowd, x, y, 0, m.yaw, size * (0.94 + 0.03 * Math.sin(time * 1.8 + b.id)), 0, fear, 0, 0.1);
+        continue;
+      }
 
       switch (b.k) {
+        case MIMIC: {
+          if (b.z === 0 && b.d === NONE) {
+            this.#put(crowds.sitting, x, y, 0.18 + 0.09 * Math.sin(time * 2.9 + x), time * 1.1 + y, size, 0, fear, 0, 0.12);
+            break;
+          }
+          const roar = b.z > 0 ? 1 : 0;
+          if (roar && !m.awake) sign(x, y, 'wake');
+          m.awake = roar;
+          this.#put(
+            crowds[MIMIC], x + roar * Math.sin(time * 80) * 0.04, y, roar * 0.25 + 0.05 * Math.abs(Math.sin(m.phase * 6)), m.yaw,
+            size * (1 + roar * 0.12), m.phase * 1.5, fear, roar * 0.3, -roar * 0.25,
+          );
+          if (roar) this.#put(this.alerts, x, y, 1.3 + 0.12 * Math.sin(time * 20), 0, 1, 0, 0);
+          break;
+        }
         case DROPPER:
           this.#put(crowds[DROPPER], x, y, 0.1 + 0.06 * Math.sin(time * 6 + b.id), m.yaw, size, time * 8 + b.id * 0.3, fear);
           break;

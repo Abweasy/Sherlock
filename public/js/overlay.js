@@ -1,13 +1,18 @@
-// Words pinned to things in the maze: name tags, points, speech bubbles.
-import { ALIVE, UNIT } from '../../shared/constants.js';
-import { app, make, setText } from './app.js';
+// Words pinned to things in the maze: name tags, points, speech bubbles, and
+// arrows to teammates who are out of sight.
+import { ALIVE, BUBBLED, TICK_RATE, UNIT } from '../../shared/constants.js';
+import {
+  app, isMine, isShared, make, setText,
+} from './app.js';
 import { colorsOf } from './palette.js';
 import { tunnel } from './scene/avatar.js';
 
 const LABELS = 28;
-const LABEL_MS = 1000;
-const BUBBLE_MS = 2200;
+const LABEL_MS = 1100;
+const SPEECH_MS = 2400;
 const MARGIN = 48; // px that words keep from the sides
+const TAG = { letter: 9, line: 17 }; // px, roughly
+const FRAME = { top: 96, bottom: 170, side: 40 }; // px that arrows keep from the edges
 
 export class Overlay {
   constructor(root, view) {
@@ -15,7 +20,7 @@ export class Overlay {
     this.view = view;
     this.labels = Array.from({ length: LABELS }, () => ({ el: this.#pin('label'), age: LABEL_MS }));
     this.next = 0;
-    this.tags = new Map(); // player id -> its name tag and speech bubble
+    this.pins = new Map(); // player id -> its tag, speech bubble, and arrow
   }
 
   #pin(className) {
@@ -25,13 +30,26 @@ export class Overlay {
     return el;
   }
 
-  #place(el, x, row, height, scale = 1) {
+  /** Put an element over a spot in the maze. Returns whether it is in sight. */
+  #place(el, x, row, height, scale = 1, tags = null) {
     const spot = this.view.project(x, row, height);
     el.hidden = !spot.seen;
     if (spot.seen) {
       const px = Math.max(MARGIN, Math.min(this.view.width - MARGIN, spot.x));
-      el.style.transform = `translate(${px.toFixed(1)}px, ${spot.y.toFixed(1)}px) translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+      const py = tags ? this.#clear(tags, px, spot.y, el.textContent.length) : spot.y;
+      el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(-50%, -50%) scale(${scale.toFixed(3)})`;
     }
+    return spot.seen;
+  }
+
+  /** How high a name can go without covering those of players close by. */
+  #clear(tags, px, py, letters) {
+    for (const tag of tags) {
+      const reach = ((tag.letters + letters) / 2) * TAG.letter;
+      if (Math.abs(tag.px - px) < reach && Math.abs(tag.py - py) < TAG.line) py = tag.py - TAG.line;
+    }
+    tags.push({ px, py, letters });
+    return py;
   }
 
   clear() {
@@ -39,28 +57,49 @@ export class Overlay {
       label.age = LABEL_MS;
       label.el.hidden = true;
     }
-    for (const { tag, bubble } of this.tags.values()) {
-      tag.remove();
-      bubble.remove();
-    }
-    this.tags.clear();
+    for (const pins of this.pins.values()) this.#unpin(pins);
+    this.pins.clear();
+  }
+
+  #unpin({ tag, speech, arrow }) {
+    for (const el of [tag, speech, arrow]) el.remove();
   }
 
   /** Text that pops up at a spot, given in units, and drifts away. */
   label(x, y, text, color = '#fff', big = false) {
     const label = this.labels[this.next];
     this.next = (this.next + 1) % LABELS;
-    Object.assign(label, { x: tunnel(x / UNIT).x, row: y / UNIT, age: 0, big });
+    Object.assign(label, {
+      x: tunnel(x / UNIT).x, row: y / UNIT, age: 0, big,
+    });
     label.el.textContent = text;
     label.el.style.color = color;
   }
 
   /** A speech bubble over a player. */
   say(id, text) {
-    const tag = this.tags.get(id);
-    if (!tag) return;
-    tag.bubble.textContent = text;
-    tag.speaking = BUBBLE_MS;
+    const pins = this.pins.get(id);
+    if (!pins) return;
+    pins.speech.textContent = text;
+    pins.speaking = SPEECH_MS;
+  }
+
+  #pinsFor(id) {
+    let pins = this.pins.get(id);
+    if (!pins) {
+      pins = {
+        tag: this.#pin('tag'), speech: this.#pin('speech'), arrow: this.#pin('arrow'), speaking: 0,
+      };
+      pins.arrow.append(make('i'), make('span'));
+      this.pins.set(id, pins);
+    }
+    return pins;
+  }
+
+  /** What to write over somebody, and how. */
+  #tagOf(p, name) {
+    if (p.st === BUBBLED) return p.bub > 0 ? [String(Math.ceil(p.bub / TICK_RATE)), 'locked'] : [isMine(p.id) && !isShared() ? '' : 'Pop me!', 'poppable'];
+    return [isMine(p.id) && !isShared() ? '' : name, ''];
   }
 
   update(ms) {
@@ -75,34 +114,55 @@ export class Overlay {
       if (t === 1) label.el.hidden = true;
     }
 
+    const tags = []; // those placed so far
     for (const p of scene.players) {
-      let tag = this.tags.get(p.id);
-      if (!tag) this.tags.set(p.id, (tag = { tag: this.#pin('tag'), bubble: this.#pin('bubble'), speaking: 0 }));
+      const pins = this.#pinsFor(p.id);
       const { name = '', color = 0 } = scene.info.get(p.id) ?? {};
-      const shown = p.st === ALIVE;
       const at = scene.playerAt(p);
-      const x = tunnel(at.x / UNIT).x;
+      const { x } = tunnel(at.x / UNIT);
+      const row = at.y / UNIT;
+      const here = p.st === ALIVE || p.st === BUBBLED;
       const top = this.view.avatars.get(p.id)?.top() ?? 1;
-      if (shown && name && p.id !== scene.me) {
-        setText(tag.tag, name);
-        tag.tag.style.color = colorsOf(color).top;
-        this.#place(tag.tag, x, at.y / UNIT, top + 0.75);
+      const [text, style] = name ? this.#tagOf(p, name) : ['', ''];
+      let seen = true;
+      if (here && text) {
+        setText(pins.tag, text);
+        pins.tag.className = `pin tag ${style}`;
+        pins.tag.style.color = colorsOf(color).top;
+        seen = this.#place(pins.tag, x, row, top + 0.75, 1, tags);
       } else {
-        tag.tag.hidden = true;
+        pins.tag.hidden = true;
+        seen = this.view.project(x, row).seen;
       }
-      tag.speaking = Math.max(0, tag.speaking - ms);
-      if (shown && tag.speaking > 0) {
-        const age = BUBBLE_MS - tag.speaking;
-        this.#place(tag.bubble, x, at.y / UNIT, top + 1.7, Math.min(1, age / 90) * Math.min(1, tag.speaking / 120));
+      pins.speaking = Math.max(0, pins.speaking - ms);
+      if (here && pins.speaking > 0) {
+        const age = SPEECH_MS - pins.speaking;
+        this.#place(pins.speech, x, row, top + 1.7, Math.min(1, age / 90) * Math.min(1, pins.speaking / 120));
       } else {
-        tag.bubble.hidden = true;
+        pins.speech.hidden = true;
       }
+      this.#point(pins.arrow, p, { x, row, color }, here && !!name && scene.coop && !seen);
     }
-    for (const [id, { tag, bubble }] of this.tags) {
+    for (const [id, pins] of this.pins) {
       if (scene.players.some((p) => p.id === id)) continue;
-      tag.remove();
-      bubble.remove();
-      this.tags.delete(id);
+      this.#unpin(pins);
+      this.pins.delete(id);
     }
+  }
+
+  /** An arrow at the edge of the screen, with how many rows away a teammate is. */
+  #point(el, p, { x, row, color }, shown) {
+    el.hidden = !shown;
+    if (!shown) return;
+    const { width, height } = this.view;
+    const spot = this.view.project(x, row, 0.4);
+    const px = Math.max(FRAME.side, Math.min(width - FRAME.side, spot.x));
+    const py = Math.max(FRAME.top, Math.min(height - FRAME.bottom, spot.y));
+    el.classList.toggle('afloat', p.st === BUBBLED);
+    el.style.setProperty('--tone', colorsOf(color).top);
+    el.style.setProperty('--turn', `${Math.atan2(spot.y - py, spot.x - px).toFixed(3)}rad`);
+    el.style.transform = `translate(${px.toFixed(1)}px, ${py.toFixed(1)}px) translate(-50%, -50%)`;
+    const away = Math.abs(Math.round(row - (this.view.at?.row ?? row)));
+    setText(el.lastChild, p.st === BUBBLED ? 'Help!' : String(away));
   }
 }

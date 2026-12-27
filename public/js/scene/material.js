@@ -8,7 +8,26 @@ export const world = {
   uGlitch: { value: 1e4 }, // z at which the glitch begins
   uDark: { value: 0 }, // 1 during a blackout
   uLamps: { value: Array.from({ length: 8 }, () => new THREE.Vector3()) }, // x, z, reach
+  uGloom: { value: new THREE.Vector3() }, // a dark level: the z it runs from and to, and how dark
+  uDrop: { value: 0 }, // 1 while the bugs are dancing
+  uSpots: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, // searchlights: x, z, radius, strength
 };
+
+/** What the snippets in levels.js can use: something random, something smooth, and the searchlights. */
+export const NOISE = /* glsl */`
+uniform vec4 uSpots[4];
+float hash(vec2 p) {
+  p = fract(mod(p, 289.0) * vec2(0.1031, 0.1030));
+  p += dot(p, p.yx + 33.33);
+  return fract((p.x + p.y) * p.x * 91.7);
+}
+float noise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + 1.0), f.x), f.y);
+}
+`;
 
 /** Light that three.js knows nothing about: the glitch's glow, and lamps in the dark. */
 export const LIGHTING = /* glsl */`
@@ -16,16 +35,20 @@ uniform float uTime;
 uniform float uGlitch;
 uniform float uDark;
 uniform vec3 uLamps[8];
+uniform vec3 uGloom;
+uniform float uDrop;
 varying vec3 vSpot;
 
 float lampLight() {
-  if (uDark <= 0.0) return 1.0;
+  float gloom = uGloom.z * smoothstep(-0.5, 3.0, uGloom.x - vSpot.z) * smoothstep(-0.5, 3.0, vSpot.z - uGloom.y);
+  float dark = max(uDark, gloom);
+  if (dark <= 0.0) return 1.0;
   float lit = 0.035;
   for (int i = 0; i < 8; i++) {
     vec2 to = vSpot.xz - uLamps[i].xy;
     lit += exp(-dot(to, to) / max(uLamps[i].z * uLamps[i].z, 1e-4));
   }
-  return mix(1.0, min(lit, 1.1), uDark);
+  return mix(1.0, min(lit, 1.1), dark);
 }
 
 vec3 glitchLight(vec3 base, vec3 viewNormal) {
@@ -59,6 +82,7 @@ function patchVertex(shader) {
       varying vec4 vTint;
       varying vec4 vFinish;
       varying vec3 vSpot;
+      varying vec3 vSide;
       #ifdef LIVELY
         attribute vec4 aMood;
         varying vec4 vMood;
@@ -66,6 +90,7 @@ function patchVertex(shader) {
     .replace('#include <begin_vertex>', /* glsl */`#include <begin_vertex>
       vTint = vec4(pow(aTint.rgb, vec3(2.2)), aTint.a);
       vFinish = aFinish;
+      vSide = normal;
       #ifdef LIVELY
         vMood = aMood;
         float stride = (aMood.x + aFinish.z) * 6.2832;
@@ -75,12 +100,14 @@ function patchVertex(shader) {
     .replace('#include <project_vertex>', PLACE);
 }
 
-function patchFragment(shader) {
+function patchFragment(shader, skin) {
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <common>', /* glsl */`#include <common>
       ${LIGHTING}
+      ${skin ? NOISE : ''}
       varying vec4 vTint;
       varying vec4 vFinish;
+      varying vec3 vSide;
       #ifdef LIVELY
         varying vec4 vMood;
       #endif`)
@@ -88,7 +115,9 @@ function patchFragment(shader) {
       diffuseColor.rgb *= vTint.rgb;
       #ifdef LIVELY
         diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06, 0.16, 0.9) + diffuseColor.rgb * 0.3, vMood.y);
-      #endif`)
+      #endif
+      vec3 lit = vec3(0.0);
+      ${skin ? `{ vec3 at = vSpot; vec3 side = vSide; ${skin} }` : ''}`)
     .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = vFinish.x;')
     .replace('#include <metalnessmap_fragment>', 'float metalnessFactor = vFinish.y;')
     .replace('#include <emissivemap_fragment>', /* glsl */`
@@ -98,27 +127,28 @@ function patchFragment(shader) {
       #else
         glow *= 1.0 - vFinish.w * step(0.0, sin(uTime * (2.0 + vFinish.z * 7.0) + vFinish.z * 60.0));
       #endif
-      totalEmissiveRadiance += vTint.rgb * glow;`)
+      totalEmissiveRadiance += vTint.rgb * glow + lit;`)
     .replace(COMBINE, LIT);
 }
 
 /**
  * `lively` is for instanced creatures, which carry an aMood attribute:
- * walking phase, fear, heat, and one spare.
+ * walking phase, fear, heat, and one spare. `skin` is GLSL that shades things
+ * by where they are in the world; see levels.js.
  */
-export function solidMaterial({ lively = false, ...options } = {}) {
+export function solidMaterial({ lively = false, skin = '', ...options } = {}) {
   const material = new THREE.MeshStandardMaterial(options);
   if (lively) material.defines.LIVELY = '';
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, world);
     patchVertex(shader);
-    patchFragment(shader);
+    patchFragment(shader, skin);
   };
-  material.customProgramCacheKey = () => `solid${lively}`;
+  material.customProgramCacheKey = () => `solid${lively}${skin}`;
   return material;
 }
 
-/** Glowing, see-through surfaces: beams, rings, halos. */
+/** Glowing, see-through surfaces: beams, rings, halos. `vInk` is the colour of an instance. */
 export function glowMaterial(fragment, uniforms = {}, options = {}) {
   return new THREE.ShaderMaterial({
     uniforms: { ...world, ...uniforms },
@@ -127,8 +157,13 @@ export function glowMaterial(fragment, uniforms = {}, options = {}) {
       varying vec3 vSpot;
       varying vec3 vNormalView;
       varying vec3 vToEye;
+      varying vec3 vInk;
       void main() {
         vAt = uv;
+        vInk = vec3(1.0);
+        #ifdef USE_INSTANCING_COLOR
+          vInk = instanceColor;
+        #endif
         vec4 spot = vec4(position, 1.0);
         #ifdef USE_INSTANCING
           spot = instanceMatrix * spot;
@@ -146,6 +181,7 @@ export function glowMaterial(fragment, uniforms = {}, options = {}) {
       varying vec3 vSpot;
       varying vec3 vNormalView;
       varying vec3 vToEye;
+      varying vec3 vInk;
       ${fragment}`,
     transparent: true,
     depthWrite: false,

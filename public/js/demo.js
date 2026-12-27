@@ -1,22 +1,29 @@
-import { TICK_RATE, UNIT, OUT, HATS } from '../../shared/constants.js';
+import {
+  TICK_RATE, UNIT, OUT, HATS,
+} from '../../shared/constants.js';
+import { CHARACTERS } from '../../shared/characters.js';
 import { World } from '../../shared/world.js';
 import { Trail } from './trail.js';
 
 const TICK_MS = 1000 / TICK_RATE;
 
-/** Bots playing on the title screen. Same shape as a Predictor for drawing. */
+const shuffled = (n) => Array.from({ length: n }, (_, i) => i).sort(() => Math.random() - 0.5);
+
+/** A team of bots playing on the title screen. Same shape as a Predictor for drawing. */
 export class Demo {
   constructor() {
     this.me = 0;
+    this.ours = []; // nobody here is playing
+    this.coop = true;
     this.owed = 0;
     this.onStep = () => {}; // told what happened: { events, dots }
     this.#restart();
   }
 
   #restart() {
-    const hats = Array.from({ length: HATS }, (_, i) => i).sort(() => Math.random() - 0.5);
-    const players = [0, 1, 2, 3, 4, 5].map((i) => ({ id: i + 1, name: '', color: i, hat: hats[i], bot: true }));
-    this.world = new World({ seed: Math.floor(Math.random() * 2 ** 31), players });
+    const [hats, cast] = [shuffled(HATS), shuffled(CHARACTERS.length)];
+    const players = [0, 1, 2, 3].map((i) => ({ id: i + 1, name: '', color: i, hat: hats[i], ch: cast[i], bot: true }));
+    this.world = new World({ seed: Math.floor(Math.random() * 2 ** 31), players, coop: true });
     this.world.tick = this.world.start;
     this.info = new Map(players.map((p) => [p.id, p]));
     this.trail = new Trail();
@@ -28,7 +35,9 @@ export class Demo {
   get maze() { return this.world.maze; }
   get players() { return this.world.players; }
   get bugs() { return this.world.bugs; }
-  get traps() { return this.world.traps; }
+  get things() { return this.world.things; }
+  get embers() { return this.world.embers; }
+  get slow() { return this.world.slow; }
   get event() { return this.world.event; }
   get glitch() { return this.world.glitch; }
   get tick() { return this.world.tick; }

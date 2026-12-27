@@ -4,12 +4,15 @@ import { Predictor } from './predictor.js';
 export const app = {
   scene: null, // a Predictor during a round, otherwise the title screen's Demo
   connection: null,
-  offline: false,
-  me: 0, // our id in the current room
+  offline: false, // playing inside this tab, without a server
+  mine: [], // the ids that people on this device have in the current room
   room: null, // latest 'room' message
   results: null, // latest 'over' message
 };
 export const playing = () => app.scene instanceof Predictor;
+export const isMine = (id) => app.mine.includes(id);
+/** Are two people sharing this screen? */
+export const isShared = () => app.mine.length > 1;
 
 export const $ = (id) => document.getElementById(id);
 

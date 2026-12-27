@@ -35,6 +35,7 @@ export const GIANT_TICKS = seconds(7);
 export const TRAIL_TICKS = seconds(6); // laying a light trail
 export const EMBER_TICKS = seconds(5); // how long each bit of it stays hot
 export const ORBIT_TICKS = seconds(8); // cursors circling you
+export const ORBIT_REACH = 1700; // units from you to them
 export const CLOAK_TICKS = seconds(6);
 export const SLOW_TICKS = seconds(5); // bullet time
 

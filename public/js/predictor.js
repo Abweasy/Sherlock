@@ -6,7 +6,7 @@
 // are at the moment of the player's input, so a near miss on screen is a near
 // miss on the server too.
 import {
-  TICK_RATE, UNIT, W, NONE, ALIVE, BUBBLED,
+  TICK_RATE, UNIT, W, NONE, ALIVE, BUBBLED, EMBER_TICKS,
 } from '../../shared/constants.js';
 import { Maze } from '../../shared/maze.js';
 import { stepActors, tileX, tileY } from '../../shared/actors.js';
@@ -83,6 +83,7 @@ export class Predictor {
     this.players = [];
     this.bugs = [];
     this.things = [];
+    this.embers = new Map(); // tiles with a light trail on them -> { by, until }
     this.event = null;
     this.slow = 0;
     this.lives = 0; // the team's
@@ -126,6 +127,8 @@ export class Predictor {
       this.eaten.add(s.dots[i]);
       this.guesses.delete(s.dots[i]);
     }
+    for (const [index, { until }] of this.embers) if (until < s.k) this.embers.delete(index);
+    for (const [kind, by, index] of s.e) if (kind === 'ember') this.embers.set(index, { by, until: s.k + EMBER_TICKS });
     if (first) this.tick = s.k + TARGET_LEAD + 1;
     this.#syncClock(s);
     this.#rebuild();

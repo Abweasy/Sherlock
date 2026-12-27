@@ -1,18 +1,16 @@
-// Everyone and everything that moves or can be picked up. All models face +z.
+// Hats, bugs, and everything there is to pick up. All models face +z. The
+// players themselves are in characters.js.
 import {
-  Kit, THREE, ball, box, dome, glyph, hoop, loft, post, relief, rod, spike, turned,
+  Kit, THREE, ball, box, dome, glyph, hoop, loft, post, relief, rod, soften, spike, turned,
 } from './kit.js';
 import { BUG_COLORS, colorsOf, ITEM_COLORS } from '../palette.js';
 import {
-  HUNTER, DROPPER, LURKER, DRIFTER, WORM, CRAWLER,
+  HUNTER, DROPPER, LURKER, DRIFTER, WORM, CRAWLER, MIMIC,
 } from '../../../shared/constants.js';
-import {
-  DEL, ESC, SHIFT, TAB, UNDO, INS, BREAK, ALL,
-} from '../../../shared/items.js';
+import * as item from '../../../shared/items.js';
 
 const PI = Math.PI;
 const INK = '#1d1820';
-const MOUTH = '#5d1020';
 const WHITE = '#fffaf0';
 const GOLD = '#f4b93e';
 const SHINY = { rough: 0.18 };
@@ -27,65 +25,6 @@ const memo = (make) => {
     return kept.get(key);
   };
 };
-
-/* ---- players: keycaps that bite ---- */
-
-export const HINGE = { y: 0.27, z: -0.38 };
-export const CROWN_Y = 0.66; // top of the head above the floor
-
-export const jaw = memo((color) => {
-  const { top, side } = colorsOf(color);
-  const k = new Kit();
-  k.add(loft([
-    [0, 0.84, 0.84, 0.2], [0.05, 0.97, 0.97, 0.24], [0.2, 0.96, 0.96, 0.23],
-    [0.25, 0.92, 0.92, 0.22], [0.262, 0.84, 0.84, 0.2],
-  ]), new THREE.Color(side).lerp(new THREE.Color(top), 0.35), { rough: 0.35 });
-  k.add(loft([[0.24, 0.8, 0.8, 0.17], [0.27, 0.8, 0.8, 0.17], [0.27, 0.8, 0.8, 0.17]]), MOUTH, { rough: 0.7 });
-  k.add(ball(1), '#ff6c80', { at: [0, 0.27, 0.1], size: [0.2, 0.055, 0.28], rough: 0.3 });
-  k.pair(spike(0.055, 0.13, 6), WHITE, { at: [0.27, 0.26, 0.34], ...SHINY });
-  return k;
-});
-
-export const head = memo((color, letter, hat) => {
-  const { top } = colorsOf(color);
-  const k = new Kit();
-  k.add(loft([
-    [0, 0.86, 0.86, 0.2], [0.02, 0.95, 0.95, 0.23], [0.06, 0.96, 0.96, 0.23], [0.3, 0.85, 0.85, 0.21],
-    [0.36, 0.79, 0.79, 0.2], [0.392, 0.68, 0.68, 0.18], [0.385, 0.5, 0.5, 0.14], [0.375, 0.26, 0.26, 0.1],
-  ], 5), top, { rough: 0.3 });
-  k.add(loft([[-0.01, 0.8, 0.8, 0.17], [-0.01, 0.8, 0.8, 0.17], [0.03, 0.8, 0.8, 0.17]]), MOUTH, { rough: 0.7 });
-  k.pair(box(0.15, 0.15, 0.07, 0.03), WHITE, { at: [0.085, -0.05, 0.4], ...SHINY });
-  // The initial goes on the back, where you see it while climbing, and on top.
-  const mark = relief(glyph(letter), 0.3, 0.03);
-  const ink = new THREE.Color(top).lerp(new THREE.Color(INK), 0.82);
-  k.add(mark, ink, { at: [0, 0.19, -0.445], turn: [PI / 2 - 0.22, 0, PI], rough: 0.6 });
-  if (!hat) k.add(mark, ink, { at: [0, 0.372, -0.14], turn: [0, PI, 0], rough: 0.6 });
-  return k;
-});
-
-export const EYES = ['open', 'angry', 'dizzy', 'shut'];
-export const eyes = memo((mood) => {
-  const k = new Kit();
-  const at = [0.2, 0.43, 0.2];
-  if (mood === 'shut') {
-    k.pair(ball(0.165, 16, 12), '#f3e6d2', { at, ...SHINY });
-    k.pair(hoop(0.1, 0.018, 12, 5, PI), INK, { at: [0.2, 0.44, 0.3], turn: [0.9, 0, 0] });
-    return k;
-  }
-  k.pair(ball(0.17, 16, 12), WHITE, { at, rough: 0.12 });
-  if (mood === 'dizzy') {
-    for (const turn of [PI / 4, -PI / 4]) {
-      k.pair(brick(0.2, 0.03, 0.045), INK, { at: [0.2, 0.575, 0.27], turn: [0.6, turn, 0] });
-    }
-    return k;
-  }
-  k.pair(ball(0.09, 12, 10), INK, { at: [0.18, 0.485, 0.312], rough: 0.05 });
-  k.pair(ball(0.03, 8, 6), '#ffffff', { at: [0.155, 0.56, 0.362], glow: 0.3 });
-  if (mood === 'angry') {
-    k.pair(box(0.3, 0.07, 0.1, 0.03), INK, { at: [0.19, 0.6, 0.25], turn: [0.3, 0.25, 0.42], rough: 0.5 });
-  }
-  return k;
-});
 
 /* ---- hats; y = 0 is the top of the head ---- */
 
@@ -177,6 +116,23 @@ export const crown = memo(() => {
   }
   return k;
 });
+
+const keycap = (w, h) => loft([
+  [0, w, w, w * 0.2], [h * 0.1, w, w, w * 0.2], [h * 0.8, w * 0.84, w * 0.84, w * 0.18],
+  [h * 0.94, w * 0.78, w * 0.78, w * 0.17], [h, w * 0.68, w * 0.68, w * 0.15], [h * 0.97, w * 0.4, w * 0.4, w * 0.1],
+], 5);
+
+/** A golden key with a question mark on every side, centred on the origin. */
+function goldenKey(k, mark = glyph('?')) {
+  const lit = { glow: 0.35 };
+  k.add(keycap(0.78, 0.6), '#ffb81c', { at: [0, -0.3, 0], rough: 0.25, glow: 0.05 });
+  k.add(relief(mark, 0.38, 0.04), '#fffdf0', { at: [0, 0.27, 0], ...lit });
+  // Stand the mark up against each face, leaning with its slope.
+  const face = new Kit().add(relief(mark, 0.38, 0.04), '#fffdf0', { at: [0, -0.03, 0.345], turn: [PI / 2 - 0.12, 0, 0], ...lit }).geometry();
+  for (let i = 0; i < 4; i++) k.add(face, '#fffdf0', { turn: [0, (i * PI) / 2, 0], ...lit });
+  return k;
+}
+export const mysteryKey = memo(() => goldenKey(new Kit()));
 
 /* ---- bugs ---- */
 
@@ -285,8 +241,32 @@ const BUG_MAKERS = {
     k.pair(rod([[0.13, 0.3, 0.12], [0.3, 0.26, 0.26], [0.34, 0.01, 0.32]], 0.03, 0.02, 5, 6), '#0d5560');
     feelers(k, '#0d5560', [0.06, 0.58, 0.36], [0.24, 0.92, 0.7]);
   },
+  [MIMIC](k, sitting) {
+    if (sitting) {
+      // Look closely: its question marks are back to front.
+      const shell = goldenKey(new Kit(), glyph('?').map((row) => [...row].reverse().join(''))).geometry();
+      k.add(shell, '#ffffff', { at: [0, 0.32, 0] });
+      return;
+    }
+    const gold = BUG_COLORS[MIMIC];
+    k.add(loft([[0, 0.7, 0.7, 0.15], [0.05, 0.78, 0.78, 0.16], [0.2, 0.75, 0.75, 0.15], [0.21, 0.66, 0.66, 0.13]], 5), gold, { at: [0, 0.14, 0], rough: 0.25 });
+    k.add(loft([[0.2, 0.68, 0.68, 0.13], [0.225, 0.68, 0.68, 0.13], [0.225, 0.68, 0.68, 0.13]]), '#5d1020', { at: [0, 0.14, 0], rough: 0.7 });
+    k.add(ball(1), '#ff4f7c', { at: [0, 0.38, 0.26], size: [0.13, 0.05, 0.3], turn: [0.25, 0, 0], rough: 0.25 });
+    // The lid, thrown back, with teeth all round.
+    const lid = new Kit();
+    lid.add(loft([[0, 0.76, 0.76, 0.16], [0.03, 0.78, 0.78, 0.16], [0.24, 0.66, 0.66, 0.14], [0.29, 0.6, 0.6, 0.13], [0.31, 0.52, 0.52, 0.11], [0.31, 0.52, 0.52, 0.11]], 5), gold, { rough: 0.25 });
+    lid.add(relief(glyph('?').map((row) => [...row].reverse().join('')), 0.34, 0.03), '#fffdf0', { at: [0, 0.305, 0], glow: 0.35 });
+    for (const x of [-0.27, -0.09, 0.09, 0.27]) lid.add(spike(0.055, 0.15, 5), WHITE, { at: [x, 0.02, 0.33], turn: [PI, 0, 0], ...SHINY });
+    lid.pair(spike(0.05, 0.13, 5), WHITE, { at: [0.33, 0.02, 0.12], turn: [PI, 0, 0], ...SHINY });
+    lid.pair(ball(0.13, 14, 10), WHITE, { at: [0.17, 0.32, 0.2], rough: 0.1 });
+    lid.pair(ball(0.06, 10, 8), INK, { at: [0.16, 0.38, 0.3], rough: 0.05 });
+    lid.pair(box(0.24, 0.06, 0.08, 0.02), INK, { at: [0.17, 0.45, 0.24], turn: [0.3, 0.2, 0.42] });
+    k.add(lid.geometry(), '#ffffff', { at: [0, 0.44, -0.06], turn: [-0.5, 0, 0] });
+    for (const x of [-0.27, -0.09, 0.09, 0.27]) k.add(spike(0.05, 0.13, 5), WHITE, { at: [x, 0.35, 0.33], ...SHINY });
+    legs(k, '#8a5a06', [0.2, 0, -0.2], { hip: 0.26, knee: [0.48, 0.26], foot: 0.58, y: 0.16 });
+  },
 };
-/** `variant` picks a sleeping lurker, or a body part of a worm. */
+/** `variant` picks a sleeping lurker, a body part of a worm, or a mimic playing dead. */
 export const bug = memo((kind, variant = 0) => {
   const k = new Kit();
   BUG_MAKERS[kind](k, variant);
@@ -322,26 +302,6 @@ export const powerChip = memo(() => {
   return k;
 });
 
-const keycap = (w, h) => loft([
-  [0, w, w, w * 0.2], [h * 0.1, w, w, w * 0.2], [h * 0.8, w * 0.84, w * 0.84, w * 0.18],
-  [h * 0.94, w * 0.78, w * 0.78, w * 0.17], [h, w * 0.68, w * 0.68, w * 0.15], [h * 0.97, w * 0.4, w * 0.4, w * 0.1],
-], 5);
-
-export const mysteryKey = memo(() => {
-  const k = new Kit();
-  k.add(keycap(0.78, 0.6), '#ffb81c', { at: [0, -0.3, 0], rough: 0.25, glow: 0.05 });
-  const mark = relief(glyph('?'), 0.38, 0.04);
-  k.add(mark, '#fffdf0', { at: [0, 0.27, 0], glow: 0.35 });
-  for (let i = 0; i < 4; i++) {
-    const a = (i * PI) / 2;
-    // Stand the mark up against each face, leaning with its slope.
-    const face = new Kit().add(mark, '#fffdf0', { at: [0, -0.03, 0.345], turn: [PI / 2 - 0.12, 0, 0], glow: 0.35 });
-    const g = face.geometry();
-    k.add(g, '#fffdf0', { turn: [0, a, 0], glow: 0.35 });
-  }
-  return k;
-});
-
 export const padBase = memo(() => {
   const k = new Kit();
   k.add(box(1.16, 0.1, 1.16, 0.05), '#2b2730', { at: [0, 0.05, 0] });
@@ -362,6 +322,40 @@ export const padTop = memo(() => {
   return k;
 });
 
+/** What a crate is full of is anyone's guess, but it goes bang. */
+export const crate = memo(() => {
+  const k = new Kit();
+  k.add(box(0.74, 0.7, 0.74, 0.02), '#d9493a', { at: [0, 0.36, 0], rough: 0.7 });
+  k.add(box(0.77, 0.2, 0.77, 0.015), '#fff6e0', { at: [0, 0.36, 0], rough: 0.7 });
+  const mark = relief(glyph('!'), 0.17, 0.02);
+  for (let i = 0; i < 4; i++) {
+    const a = (i * PI) / 2;
+    k.add(mark, '#2b2023', { at: [Math.sin(a) * 0.385, 0.36, Math.cos(a) * 0.385], turn: [PI / 2, 0, -a], rough: 0.7 });
+    k.add(brick(0.06, 0.72, 0.06), '#a32a20', { at: [(i % 2 ? 1 : -1) * 0.36, 0.36, (i < 2 ? 1 : -1) * 0.36], rough: 0.7 });
+  }
+  for (const x of [-0.18, 0, 0.18]) for (const z of [-0.18, 0, 0.18]) k.add(brick(0.12, 0.03, 0.12), '#fff6e0', { at: [x, 0.715, z], rough: 0.7 });
+  k.add(rod([[0, 0.7, 0], [0.02, 0.8, 0], [0.1, 0.88, 0.02]], 0.025, 0.02, 5, 5), '#4a4038', { rough: 0.8 });
+  return k;
+});
+
+/** A heart, standing up, centred on the origin. */
+export const heart = memo(() => {
+  const k = new Kit();
+  const outline = new THREE.Shape();
+  outline.moveTo(0, -0.34);
+  outline.bezierCurveTo(-0.08, -0.22, -0.42, -0.02, -0.4, 0.17);
+  outline.bezierCurveTo(-0.39, 0.4, -0.1, 0.42, 0, 0.2);
+  outline.bezierCurveTo(0.1, 0.42, 0.39, 0.4, 0.4, 0.17);
+  outline.bezierCurveTo(0.42, -0.02, 0.08, -0.22, 0, -0.34);
+  const solid = soften(new THREE.ExtrudeGeometry(outline, {
+    depth: 0.1, bevelEnabled: true, bevelThickness: 0.08, bevelSize: 0.06, bevelSegments: 4, curveSegments: 10,
+  }).translate(0, 0, -0.05));
+  k.add(solid, '#ff2f6e', { rough: 0.14, glow: 0.16 });
+  k.add(ball(1, 10, 8), '#ffd9e6', { at: [-0.2, 0.2, 0.125], size: [0.075, 0.05, 0.03], turn: [0, 0, 0.6], glow: 0.35 });
+  k.add(ball(1, 10, 8), '#ffd9e6', { at: [-0.2, 0.2, -0.125], size: [0.075, 0.05, 0.03], turn: [0, 0, 0.6], glow: 0.35 });
+  return k;
+});
+
 export const trap = memo(() => {
   const k = new Kit();
   k.add(turned([[0, 0.4], [0.05, 0.4], [0.08, 0.35], [0.08, 0.35]], 8), '#2b2730');
@@ -376,19 +370,46 @@ export const trap = memo(() => {
 /* ---- special keys, for the buttons on screen ---- */
 
 const ICONS = {
-  [DEL]: ['    #    ', '    #    ', '  #####  ', '  #   #  ', '### # ###', '  #   #  ', '  #####  ', '    #    ', '    #    '],
-  [ESC]: ['    #    ', '   ###   ', '  #####  ', ' ####### ', '   ###   ', '   ###   ', '         ', '   ###   ', '   ###   '],
-  [SHIFT]: ['##  ##   ', ' ##  ##  ', '  ##  ## ', '   ##  ##', '  ##  ## ', ' ##  ##  ', '##  ##   '],
-  [TAB]: ['     #   ', '     ##  ', ' ####### ', '     ##  ', '   # #   ', '  ##     ', ' ####### ', '  ##     ', '   #     '],
-  [UNDO]: [' ####### ', '#########', '###   ###', '## ### ##', ' ## #### ', ' ##   ## ', '  #####  ', '   ###   ', '    #    '],
-  [INS]: ['#########', '#########', '#       #', '#  # #  #', '#   #   #', '#  # #  #', '#       #', '#########'],
-  [BREAK]: ['  #####  ', ' ####### ', '#########', '#########', '#########', '#########', '#########', ' ####### ', '  #####  '],
-  [ALL]: ['## ### ##', '#       #', '   ###   ', '#  ###  #', '#  ###  #', '#  ###  #', '   ###   ', '#       #', '## ### ##'],
+  [item.DEL]: ['    #    ', '    #    ', '  #####  ', '  #   #  ', '### # ###', '  #   #  ', '  #####  ', '    #    ', '    #    '],
+  [item.ESC]: ['    #    ', '   ###   ', '  #####  ', ' ####### ', '   ###   ', '   ###   ', '         ', '   ###   ', '   ###   '],
+  [item.SHIFT]: ['##  ##   ', ' ##  ##  ', '  ##  ## ', '   ##  ##', '  ##  ## ', ' ##  ##  ', '##  ##   '],
+  [item.TAB]: ['     #   ', '     ##  ', ' ####### ', '     ##  ', '   # #   ', '  ##     ', ' ####### ', '  ##     ', '   #     '],
+  [item.UNDO]: [' ####### ', '#########', '###   ###', '## ### ##', ' ## #### ', ' ##   ## ', '  #####  ', '   ###   ', '    #    '],
+  [item.INS]: ['#########', '#########', '#       #', '#  # #  #', '#   #   #', '#  # #  #', '#       #', '#########'],
+  [item.BREAK]: ['  #####  ', ' ####### ', '#########', '#########', '#########', '#########', '#########', ' ####### ', '  #####  '],
+  [item.ALL]: ['## ### ##', '#       #', '   ###   ', '#  ###  #', '#  ###  #', '#  ###  #', '   ###   ', '#       #', '## ### ##'],
+  [item.PAUSE]: ['         ', ' ### ### ', ' ### ### ', ' ### ### ', ' ### ### ', ' ### ### ', ' ### ### ', ' ### ### ', '         '],
+  [item.CAPS]: ['   ######', '      ###', '     ####', '    ## ##', '   ##   #', '####     ', '####     ', '####     ', '####     '],
+  [item.CTRL]: ['######   ', '     #   ', '     #   ', '     ####', '        #', '   ######', '   #     ', ' ####    ', ' ####    '],
+  [item.ALT]: ['  ####   ', ' ######  ', '#####    ', '####   # ', '###   # #', '####   # ', '#####    ', ' ######  ', '  ####   '],
+  [item.END]: ['#### # # ', '#####  # ', '### ## # ', '##### #  ', '#### #  #', '###### # ', '### ##  #', '#####  # ', '#### # # '],
+  [item.HOME]: ['    #    ', '   ###   ', '  #####  ', ' ####### ', '#########', ' ####### ', ' ##   ## ', ' ##   ## ', ' ##   ## '],
+  [item.LINK]: ['    #### ', '   ####  ', '  ####   ', ' ####### ', '    ###  ', '   ###   ', '   ##    ', '  ##     ', '  #      '],
+  [item.MOUSE]: [' #       ', ' ##      ', ' ###     ', ' ####    ', ' #####   ', ' ######  ', ' ###     ', ' #  ##   ', '    ##   '],
 };
-export const itemKey = memo((item) => {
+export const itemKey = memo((n) => {
   const k = new Kit();
-  k.add(keycap(1, 0.42), item ? '#3a3442' : '#cbbf9f', { rough: 0.35 });
-  if (item) k.add(relief(ICONS[item], 0.56, 0.09), ITEM_COLORS[item], { at: [0, 0.4, 0], glow: 0.28, rough: 0.3 });
+  k.add(keycap(1, 0.42), n ? '#3a3442' : '#cbbf9f', { rough: 0.35 });
+  if (n) k.add(relief(ICONS[n], 0.56, 0.09), ITEM_COLORS[n], { at: [0, 0.4, 0], glow: 0.28, rough: 0.3 });
+  return k;
+});
+
+/** One of the pointers that circle whoever pressed the Cursors key. Lies flat. */
+export const cursor = memo(() => {
+  const k = new Kit();
+  const outline = [[0, 0], [0, 0.62], [0.15, 0.48], [0.25, 0.7], [0.36, 0.65], [0.26, 0.43], [0.46, 0.43]];
+  const flat = (grow) => {
+    const shape = new THREE.Shape();
+    const [cx, cy] = [0.16, 0.36];
+    outline.forEach(([x, y], i) => {
+      const at = [x + Math.sign(x - cx) * grow, y + Math.sign(y - cy) * grow];
+      if (i) shape.lineTo(at[0] - 0.2, -at[1] + 0.35);
+      else shape.moveTo(at[0] - 0.2, -at[1] + 0.35);
+    });
+    return new THREE.ExtrudeGeometry(shape, { depth: 0.08, bevelEnabled: false }).rotateX(-PI / 2);
+  };
+  k.add(flat(0.05), INK, { rough: 0.5 });
+  k.add(flat(0), '#ffffff', { at: [0, 0.03, 0], rough: 0.3, glow: 0.35 });
   return k;
 });
 

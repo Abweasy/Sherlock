@@ -1,30 +1,34 @@
 // Starts everything up, moves between screens, and runs the frame loop.
 import {
-  UNIT, ALIVE, OUT, HAUNT_GAP, GOLD_RUSH, W,
+  UNIT, ALIVE, BUBBLED, OUT, NONE, RIGHT, LEFT, HAUNT_GAP, GOLD_RUSH, W,
 } from '../../shared/constants.js';
 import { distance, eventOn } from '../../shared/actors.js';
 import { cleanCode } from '../../shared/protocol.js';
 import {
-  $, app, playing, setText, store,
+  $, app, isMine, isShared, make, playing, setText, store,
 } from './app.js';
 import {
   isOn, mood, play, toggle, wakeAudio,
 } from './audio.js';
 import { Demo } from './demo.js';
 import { EMOTES, Events, flyDots } from './events.js';
-import { career, finishRound, wornHat } from './hats.js';
-import { Hud } from './hud.js';
+import { career, finishRound } from './hats.js';
+import { Hud, withKeys } from './hud.js';
 import { listen, padReader } from './input.js';
+import { keepLook, lookOf } from './looks.js';
 import { connectLocal, connectServer } from './net.js';
 import { Overlay } from './overlay.js';
 import { Panels } from './panels.js';
+import { Picker } from './picker.js';
 import { Popups } from './popups.js';
 import { Predictor } from './predictor.js';
 import { View } from './scene/view.js';
 import { Studio } from './studio.js';
 
-const FINALE_MS = 1500; // to watch the last bite before the results come up
+const FINALE_MS = 1700; // to watch the last bite before the results come up
 const WARM_UP_MS = 8000; // the longest to wait for shaders before starting anyway
+const NOVICE = 2; // rounds that start with a word about the controls
+const CONFETTI = ['#ff5a46', '#ffd93b', '#49c4ff', '#b9f04a', '#ff8fd0'];
 
 let view;
 try {
@@ -34,13 +38,14 @@ try {
   throw error;
 }
 const studio = new Studio(view);
-const hud = new Hud(studio);
+const hud = new Hud(studio, (button, act, who) => press(button, () => actions.press(act, who)));
 const overlay = new Overlay($('pins'), view);
 const popups = new Popups($('windows'), () => play('close'));
 const events = new Events({
   view, hud, overlay, popups,
 });
 const panels = new Panels(studio);
+const picker = new Picker(studio);
 
 let watched = 0; // whom we follow once we are out
 let invited = ''; // the room in the link that brought us here
@@ -51,10 +56,10 @@ let finale = 0;
 const screen = () => document.body.dataset.screen;
 function show(name) {
   document.body.dataset.screen = name;
-  // The mirror hangs wherever hats can be changed.
-  if (name === 'lobby') $('fitting').append($('wardrobe'));
-  if (name === 'home') $('who').prepend($('wardrobe'));
-  closeMenus();
+  document.body.classList.toggle('shared', isShared());
+  document.body.classList.toggle('alone', app.offline);
+  $('corner').classList.remove('talk');
+  for (const dialog of document.querySelectorAll('dialog[open]')) dialog.close();
 }
 
 function startDemo() {
@@ -73,6 +78,7 @@ function clearStage(intro = false) {
   view.reset({ intro });
   overlay.clear();
   popups.clear();
+  events.clear();
   hud.reset();
 }
 
@@ -83,18 +89,24 @@ function goHome(message = '') {
   const back = room && !room.pub && !offline ? room.code : invited;
   if (back) $('code').value = back;
   invited = '';
-  setText($('play'), 'Play online');
-  Object.assign(app, { connection: null, room: null, results: null, me: 0 });
+  Object.assign(app, {
+    connection: null, room: null, results: null, mine: [], offline: false,
+  });
   startDemo();
   setRoomInUrl('');
   setText($('notice'), message);
   busy(false);
-  mood({ playing: false, danger: 0, fast: false, dark: false });
+  calm();
+  paintHome();
   show('home');
 }
 
+const calm = () => mood({
+  playing: false, danger: 0, fast: false, dark: false, slow: false,
+});
+
 function busy(on) {
-  for (const id of ['play', 'create', 'practice', 'code-go']) $(id).disabled = on;
+  for (const id of ['invite', 'pair', 'solo', 'quick', 'create', 'code-go']) $(id).disabled = on;
 }
 
 function setRoomInUrl(code) {
@@ -104,36 +116,61 @@ function setRoomInUrl(code) {
   if (url.href !== location.href) history.replaceState(null, '', url);
 }
 
-function closeMenus() {
-  $('corner').classList.remove('menu', 'talk');
+/** Together, unless they chose otherwise last time. */
+const wantsCoop = () => store.get('coop') !== '0';
+
+function paintHome() {
+  const coop = wantsCoop();
+  for (const button of document.querySelectorAll('#home .switch button')) {
+    button.setAttribute('aria-pressed', String((button.dataset.coop === '1') === coop));
+  }
+  setText($('lead'), coop
+    ? 'Climb as a team. If something gets you, you float in a bubble until your partner pops it.'
+    : 'Everyone for themselves. The glitch eats everything below, and the last one running wins.');
+  setText($('solo'), coop ? 'With a bot' : 'Against bots');
+  setText($('quick'), coop ? 'Find a partner' : 'Play online');
+  $('invite').hidden = !invited;
+  $('pair').classList.toggle('primary', !invited); // one big red button at a time
+  setText($('invite'), `Join room ${invited}`);
+  $('name').value = lookOf(0).name;
 }
 
 /* ---- joining ---- */
 
-function join(mode, code = '') {
+/** Play in this tab, without a server. */
+function playHere(people) {
   wakeAudio();
-  const name = $('name').value;
-  const hat = wornHat();
+  busy(true);
+  const coop = wantsCoop();
+  const looks = Array.from({ length: people }, (_, who) => {
+    const look = lookOf(who);
+    return { ...look, name: look.name.trim() || (people > 1 ? `Player ${who + 1}` : '') };
+  });
+  // Bots only join a couple on one screen if there is somebody to beat.
+  const bots = coop ? 2 - people : 5 - people;
+  app.offline = true;
+  app.connection = connectLocal({ people: looks, bots, coop }, { onMessage: handle });
+  app.mine = app.connection.ids;
+  app.connection.send({ t: 'start' });
+}
+
+/** Play on the server: `mode` is 'quick', 'create' or 'code'. */
+function playOnline(mode, code = '') {
+  wakeAudio();
   setText($('notice'), '');
   busy(true);
-  app.offline = mode === 'practice';
+  app.offline = false;
   let joined = false;
-  const onMessage = (msg) => {
-    joined ||= msg.t === 'welcome';
-    handle(msg);
-  };
-  if (app.offline) {
-    app.connection = connectLocal({ name, hat, bots: 4 }, { onMessage });
-    app.connection.send({ t: 'start' });
-    return;
-  }
   app.connection = connectServer({
-    name, hat, mode, code,
+    ...lookOf(0), mode, code, coop: wantsCoop(),
   }, {
-    onMessage,
+    onMessage(msg) {
+      joined ||= msg.t === 'welcome';
+      handle(msg);
+    },
     onClose: () => goHome(joined
       ? 'Lost the connection to the server. Join again to get back in.'
-      : 'Can’t reach the game server. You can still practice against bots.'),
+      : 'Can’t reach the game server. You can still play on this device.'),
   });
 }
 
@@ -143,14 +180,15 @@ function handle(msg) {
       goHome(msg.message);
       break;
     case 'welcome':
-      app.me = msg.id;
-      if (!app.offline && !msg.pub) setRoomInUrl(msg.code);
+      if (app.offline) break;
+      app.mine = [msg.id];
+      if (!msg.pub) setRoomInUrl(msg.code);
       break;
     case 'room':
       app.room = msg;
       if (msg.phase === 'lobby') {
         panels.until = performance.now() + msg.wait * 1000;
-        if (screen() !== 'lobby') show('lobby');
+        if (screen() !== 'lobby' && !app.offline) show('lobby');
       }
       panels.paintRoom();
       break;
@@ -172,8 +210,10 @@ function handle(msg) {
   }
 }
 
+const send = (msg, who = 0) => app.connection?.send(msg, who);
+
 function beginRound(msg) {
-  const scene = new Predictor(msg, app.me, (m) => app.connection?.send(m));
+  const scene = new Predictor(msg, app.mine.map((id, who) => ({ id, send: (m) => send(m, who) })));
   scene.onEat = (x, y, streak) => {
     const rush = eventOn(scene, GOLD_RUSH);
     play(rush ? 'coin' : 'dot', 1, streak);
@@ -184,62 +224,99 @@ function beginRound(msg) {
   app.scene = scene;
   app.results = null;
   watched = 0;
-  view.best = career.row;
+  view.best = scene.coop ? career.team : career.row;
   setText($('skip'), 'Skip to the results');
   clearStage(true);
+  hud.seat();
   document.activeElement?.blur();
   show('play');
-  if (career.rounds < 2) {
-    if (hud.keys.matches) hud.tip('Arrow keys or WASD to climb.', 'Space fires your pulse, E uses a special key.', 7000);
-    else hud.tip('Swipe to climb.', 'The two buttons fire your pulse and your special key.', 7000);
+  if (career.rounds < NOVICE) explain();
+}
+
+/** A word about the controls. */
+function explain() {
+  const ms = 8000;
+  if (!withKeys()) {
+    hud.tip(isShared() ? 'Swipe on your half to climb.' : 'Swipe to climb.', 'One button is your move, the other your special key.', ms);
+  } else if (isShared()) {
+    hud.hands[0].tip('W, A, S and D to climb.', 'Space for your move, E for a special key.', ms);
+    hud.hands[1].tip('Arrow keys to climb.', 'Enter for your move, right Shift for a special key.', ms);
+  } else {
+    hud.tip('Arrow keys or WASD to climb.', 'Space for your move, E for a special key.', ms);
   }
 }
 
 function endRound(msg) {
-  const { me } = app;
-  const mine = msg.standings.find((s) => s.id === me);
-  const won = msg.standings.length > 1 && msg.standings[0].id === me;
+  const ours = msg.standings.filter((s) => isMine(s.id));
+  const won = !msg.coop && msg.standings.length > 1 && isMine(msg.standings[0].id);
   app.results = msg;
   panels.until = performance.now() + msg.next * 1000;
   popups.clear();
   view.aimAt(null);
   if (won) {
-    hud.say('You win!', { ms: FINALE_MS, tone: '#ffd93b' });
-    const { x, y } = events.find(me);
-    view.effects.confetti(x, y, ['#ff5a46', '#ffd93b', '#49c4ff', '#b9f04a', '#ff8fd0'], 120);
+    const [{ id, name }] = msg.standings;
+    hud.say(isShared() ? `${name} wins!` : 'You win!', { ms: FINALE_MS, tone: '#ffd93b' });
+    const { x, y } = events.find(id);
+    view.effects.confetti(x, y, CONFETTI, 120);
   }
-  const earned = mine ? finishRound(mine, won) : null;
+  const height = msg.coop ? Math.max(...msg.standings.map((s) => s.row)) : 0;
+  const earned = ours.length ? finishRound(ours, { won, height }) : null;
   const reveal = () => {
     if (app.results !== msg) return;
+    show('over');
     if (playing()) app.scene.frozen = true;
     panels.showResults(earned);
-    mood({ playing: false, danger: 0, fast: false, dark: false });
-    play(won ? 'win' : 'lose');
+    calm();
+    play(won || (msg.coop && earned?.record) ? 'win' : 'lose');
     if (earned?.hats.length) setTimeout(() => play('prize'), 1100);
-    show('over');
   };
   // Someone who arrives between rounds has nothing left to watch.
   finale = setTimeout(reveal, screen() === 'play' && app.scene.tick > app.scene.start ? FINALE_MS : 0);
 }
 
+/* ---- characters ---- */
+
+function changeLook(who) {
+  if (!app.connection) return paintHome();
+  if (who < app.mine.length) send({ t: 'look', ...lookOf(who) }, who);
+}
+picker.onChange = changeLook;
+panels.onLook = changeLook;
+
+/** Choose again, in between or in the middle of a game. */
+function pickAgain() {
+  const midway = screen() === 'play';
+  const colorOf = (id) => (midway ? app.scene.info.get(id) : app.room.members.find((m) => m.id === id))?.color ?? 0;
+  picker.open({
+    people: app.mine.length,
+    colors: app.mine.map(colorOf),
+    named: false,
+    action: midway ? 'Back to the game' : 'Done',
+    note: midway ? 'You change the next time you come back into the maze.' : '',
+    done: () => $('pause').close(),
+  });
+}
+
 /* ---- playing, watching and haunting ---- */
 
-const isOut = () => playing() && app.scene.self?.st === OUT;
+const isOut = () => playing() && app.scene.ours.length > 0 && app.scene.ours.every((p) => p.st === OUT);
 
+/** Whom the camera follows: everyone here who is still in it, or whoever we are watching. */
 function followed() {
-  const { players, self } = app.scene;
-  if (self && self.st !== OUT) return self;
+  const { players, ours } = app.scene;
+  const ourselves = ours.filter((p) => p.st !== OUT);
+  if (ourselves.length) return ourselves;
   const running = players.filter((p) => p.st !== OUT).sort((a, b) => b.y - a.y);
-  const target = running.find((p) => p.id === watched) ?? running[0] ?? self ?? players[0];
+  const target = running.find((p) => p.id === watched) ?? running[0] ?? ours[0] ?? players[0];
   watched = target.id; // stay with them, even when the lead changes hands
-  return target;
+  return [target];
 }
 
 /** Once out, left and right switch between the players still running. */
 function watchNext(step) {
   const running = app.scene.players.filter((p) => p.st !== OUT);
   if (!running.length) return;
-  const at = running.indexOf(followed());
+  const at = running.indexOf(followed()[0]);
   watched = running[(at + step + running.length) % running.length].id;
 }
 
@@ -263,58 +340,88 @@ function hauntSpot(px, py) {
 }
 
 const active = () => playing() && !app.scene.frozen && screen() === 'play';
-const send = (msg) => app.connection?.send(msg);
+/** Which of us are out, and may drop bugs from time to time: 0 or 1. */
+const ghosts = () => (playing() ? app.mine.map((id, who) => ({ id, who })).filter(({ id }) => app.scene.player(id)?.st === OUT) : []);
+const readyGhost = () => ghosts().find(({ id }) => hud.mayHaunt(id));
 
 const actions = {
-  steer(dir) {
-    const { self } = app.scene;
-    if (self && self.st !== OUT) app.scene.steer(dir);
-    else if (dir === 1) watchNext(1);
-    else if (dir === 3) watchNext(-1);
+  steer(dir, who) {
+    if (picker.isOpen) return picker.steer(who, dir);
+    if (!active()) return;
+    if (!isOut()) app.scene.steer(dir, who);
+    else if (dir === RIGHT) watchNext(1);
+    else if (dir === LEFT) watchNext(-1);
   },
-  pulse() {
-    if (active() && app.scene.self?.st === ALIVE) send({ t: 'pulse' });
+  /** Runners run on when you let go, but a bubble goes back to drifting. */
+  release(dir, who) {
+    if (active() && app.scene.player(app.mine[who])?.st === BUBBLED) app.scene.steer(dir, who);
   },
-  use() {
-    const { self } = app.scene;
-    if (isOut() && !$('skip').hidden) return actions.skip();
-    if (active() && self?.st === ALIVE && self.item) app.scene.use();
+  press(button, who) {
+    if (picker.isOpen) return button === 'use' && picker.finish();
+    if (screen() === 'home') return button === 'use' && $('pair').click();
+    if (['lobby', 'over'].includes(screen()) && !$('start').hidden) return $('start').click();
+    if (!active()) return;
+    if (isOut() && button === 'use' && !$('skip').hidden) return actions.skip();
+    const self = app.scene.player(app.mine[who]);
+    if (self?.st === ALIVE && (button === 'go' || self.item)) app.scene.press(button, who);
   },
-  say(n) {
-    if (active()) send({ t: 'say', n });
-    closeMenus();
-  },
-  skip() {
-    send({ t: 'skip' });
-    setText($('skip'), 'Skipping…');
-  },
-  mute() {
-    wakeAudio();
-    toggle('effects');
-    paintToggles();
-  },
-  menu() {
-    $('corner').classList.toggle('menu');
+  say(n, who = 0) {
+    if (active()) send({ t: 'say', n }, who);
     $('corner').classList.remove('talk');
   },
+  skip() {
+    app.mine.forEach((_, who) => send({ t: 'skip' }, who));
+    setText($('skip'), 'Skipping…');
+  },
+  mute: () => flip('effects'),
+  menu() {
+    if ($('pause').open) $('pause').close();
+    else if (screen() === 'play') openMenu();
+  },
   tap(px, py) {
-    if (!isOut()) return;
+    if (!ghosts().length) return;
+    const ghost = readyGhost();
     const { tile, ok } = hauntSpot(px, py);
-    if (!tile || performance.now() < hud.hauntAt) return play('nope');
+    if (!tile || !ghost) return play('nope');
     if (!ok) return hud.say('Too close to someone', { note: true, ms: 900 });
-    send({ t: 'haunt', x: tile[0], y: tile[1] });
+    send({ t: 'haunt', x: tile[0], y: tile[1] }, ghost.who);
   },
   hover(px, py) {
-    if (!isOut() || !active()) return view.aimAt(null);
+    if (!active() || !ghosts().length) return view.aimAt(null);
     const { tile, ok } = hauntSpot(px, py);
-    view.aimAt(tile, ok && performance.now() >= hud.hauntAt ? '#b08bff' : '#ff3d5e');
+    view.aimAt(tile, ok && readyGhost() ? '#b08bff' : '#ff3d5e');
   },
 };
 
+/* ---- the menu; a game on this device waits while it is open ---- */
+
+function openMenu() {
+  setText($('pause-title'), app.offline ? 'Paused' : 'Menu');
+  hold(true);
+  $('pause').showModal();
+}
+
+function hold(on) {
+  if (!app.offline || !playing() || screen() !== 'play') return;
+  app.connection.pause(on);
+  app.scene.frozen = on;
+  if (on) calm();
+}
+
 /* ---- the frame loop ---- */
 
-const readPads = padReader(active, actions);
+const readPads = padReader({
+  people: () => (picker.isOpen ? picker.cards.length : app.mine.length),
+  able: () => screen() !== 'boot',
+}, actions);
 let last = performance.now();
+
+function mirrors(where) {
+  if (picker.isOpen) return picker.mirrors();
+  if (where !== 'home') return [];
+  const look = lookOf(0);
+  return [{ canvas: $('mirror'), look: { ...look, name: look.name.trim() || 'Guest', color: 0 } }];
+}
 
 function frame(now) {
   requestAnimationFrame(frame);
@@ -326,21 +433,25 @@ function frame(now) {
 
   studio.work({
     logo: where === 'home' && $('logo'),
-    mirror: (where === 'home' || where === 'lobby') && $('mirror'),
+    mirrors: mirrors(where),
     podium: where === 'over' && !$('podium').hidden && $('podium'),
-    look: panels.look(),
   });
 
   if (playing()) {
     scene.update(ms);
     if (scene.players.length) {
-      const target = followed();
-      const at = scene.playerAt(target);
-      const spot = { x: at.x / UNIT, row: at.y / UNIT };
-      events.ear = [spot.x, spot.row];
-      if (where === 'play') hud.paint(target, now, (p, text, color) => overlay.label(p.x, p.y, text, color, true));
+      const targets = followed();
+      const spots = targets.map((p) => {
+        const at = scene.playerAt(p);
+        return { x: at.x / UNIT, row: at.y / UNIT };
+      });
+      events.ear = [spots[0].x, spots[0].row];
+      if (active()) {
+        hud.paint(targets[0], now, (p, text, color) => overlay.label(p.x, p.y, text, color, true));
+        events.listen(scene);
+      }
       view.shift = view.lift = 0;
-      view.draw(scene, spot, ms);
+      view.draw(scene, spots, scene.frozen && where === 'play' ? 0 : ms);
     }
   } else {
     if (scene.update(ms)) clearStage();
@@ -349,7 +460,7 @@ function frame(now) {
     const wide = view.width > 860;
     view.shift = home && wide ? 0.18 : 0;
     view.lift = home && !wide ? 0.2 : 0;
-    view.draw(scene, { x: (W - 1) / 2, row: scene.focus() }, ms);
+    view.draw(scene, [{ x: (W - 1) / 2, row: scene.focus() }], ms);
   }
   overlay.update(ms);
   hud.paintBanner(now);
@@ -358,14 +469,22 @@ function frame(now) {
 
 /* ---- wiring ---- */
 
+const NAMES = { effects: 'Sound', music: 'Music' };
 function paintToggles() {
-  for (const [id, part, name] of [['mute', 'effects', 'Sound'], ['quiet', 'music', 'Music']]) {
-    setText($(id), `${name} ${isOn(part) ? 'on' : 'off'}`);
-    $(id).setAttribute('aria-pressed', String(isOn(part)));
+  for (const button of document.querySelectorAll('[data-sound]')) {
+    const part = button.dataset.sound;
+    setText(button, `${NAMES[part]} ${isOn(part) ? 'on' : 'off'}`);
+    button.setAttribute('aria-pressed', String(isOn(part)));
   }
 }
 
-listen($('stage'), active, actions);
+function flip(part) {
+  wakeAudio();
+  toggle(part);
+  paintToggles();
+}
+
+listen($('stage'), { people: () => (picker.isOpen ? picker.cards.length : app.mine.length), active }, actions);
 
 /** On-screen buttons act on touch rather than release, and never take the focus. */
 function press(button, act) {
@@ -375,49 +494,53 @@ function press(button, act) {
   });
   button.addEventListener('click', (e) => e.detail === 0 && act());
 }
-press($('pulse'), actions.pulse);
-press($('item'), actions.use);
 press($('watch-back'), () => watchNext(-1));
 press($('watch-next'), () => watchNext(1));
 press($('skip'), actions.skip);
 $('emotes').replaceChildren(...EMOTES.map((text, n) => {
-  const button = document.createElement('button');
+  const button = make('button', 'key small', text);
   button.type = 'button';
-  button.className = 'key small';
-  button.textContent = text;
   press(button, () => actions.say(n));
   return button;
 }));
-press($('talk-open'), () => {
-  $('corner').classList.toggle('talk');
-  $('corner').classList.remove('menu');
-});
-press($('menu-open'), actions.menu);
+press($('talk-open'), () => $('corner').classList.toggle('talk'));
 
-$('join').addEventListener('submit', (e) => {
-  e.preventDefault();
-  if (invited) join('code', invited);
-  else join('quick');
-});
-$('create').addEventListener('click', () => join('create'));
-$('practice').addEventListener('click', () => join('practice'));
+const click = (id, act) => $(id).addEventListener('click', act);
+for (const button of document.querySelectorAll('[data-sound]')) button.addEventListener('click', () => flip(button.dataset.sound));
+for (const button of document.querySelectorAll('#home .switch button')) {
+  button.addEventListener('click', () => {
+    store.set('coop', button.dataset.coop);
+    play('tick');
+    paintHome();
+  });
+}
+for (const button of $('room-mode').children) button.addEventListener('click', () => send({ t: 'mode', coop: button.dataset.coop === '1' }));
+
+click('pair', () => picker.open({
+  people: 2,
+  action: 'Start',
+  done: () => playHere(2),
+}));
+click('solo', () => playHere(1));
+click('quick', () => playOnline('quick'));
+click('create', () => playOnline('create'));
+click('invite', () => playOnline('code', invited));
 $('code-form').addEventListener('submit', (e) => {
   e.preventDefault();
   const code = cleanCode($('code').value);
-  if (code.length === 4) join('code', code);
+  if (code.length === 4) playOnline('code', code);
   else setText($('notice'), 'Room codes are four letters.');
 });
-$('start').addEventListener('click', () => send({ t: 'start' }));
-$('fewer').addEventListener('click', () => send({ t: 'bots', n: app.room.bots - 1 }));
-$('more').addEventListener('click', () => send({ t: 'bots', n: app.room.bots + 1 }));
-$('leave').addEventListener('click', () => goHome());
-$('mute').addEventListener('click', actions.mute);
-$('quiet').addEventListener('click', () => {
-  wakeAudio();
-  toggle('music');
-  paintToggles();
-});
-$('share').addEventListener('click', async () => {
+for (const id of ['me', 'pick-open']) click(id, () => picker.open({}));
+$('name').addEventListener('input', () => keepLook(0, { name: $('name').value }));
+$('name').addEventListener('keydown', (e) => e.key === 'Enter' && $('name').blur());
+
+click('start', () => send({ t: 'start' }));
+click('fewer', () => send({ t: 'bots', n: app.room.bots - 1 }));
+click('more', () => send({ t: 'bots', n: app.room.bots + 1 }));
+click('room-pick', pickAgain);
+click('leave', () => goHome());
+click('share', async () => {
   try {
     await navigator.clipboard.writeText(location.href);
     setText($('share'), 'Link copied');
@@ -426,17 +549,24 @@ $('share').addEventListener('click', async () => {
   }
   setTimeout(() => setText($('share'), 'Copy invite link'), 2500);
 });
+
+click('menu-open', () => actions.menu());
+click('resume', () => $('pause').close());
+click('pause-pick', pickAgain);
+click('pause-guide', () => panels.openGuide());
+click('pause-leave', () => goHome());
+$('pause').addEventListener('close', () => hold(false));
+click('guide-open', () => panels.openGuide());
+
 // Fingers count as a gesture when they lift, mice and keys when they press.
 for (const type of ['pointerdown', 'pointerup', 'keydown']) window.addEventListener(type, wakeAudio);
 // After a mouse click, hand the keyboard back to the game.
 $('corner').addEventListener('click', (e) => e.detail && playing() && document.activeElement?.blur());
 
-$('name').value = store.get('name');
-$('name').addEventListener('input', () => store.set('name', $('name').value));
 paintToggles();
 invited = cleanCode(new URLSearchParams(location.search).get('room'));
-if (invited.length === 4) setText($('play'), `Join room ${invited}`);
-else invited = '';
+if (invited.length !== 4) invited = '';
+paintHome();
 startDemo();
 await Promise.race([
   Promise.all([view.warm(), studio.warm()]),
@@ -444,4 +574,3 @@ await Promise.race([
 ]);
 show('home');
 requestAnimationFrame(frame);
-
