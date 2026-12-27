@@ -186,6 +186,15 @@ test('rooms: host controls, full rooms, host hand-over and leaving mid-round', (
   assert.equal(room.join({ name: 'late' }, () => {}), 0);
 });
 
+test('bots never go by the name of somebody in the room', () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const room = new Room({ bots: 5, random: mulberry32(seed) });
+    const ids = ['Ada', 'knuth', 'HOPPER'].map((name) => room.join({ name }, () => {}));
+    room.message(ids[0], { t: 'start' });
+    assert.equal(new Set(room.world.players.map((p) => p.name.toLowerCase())).size, 8);
+  }
+});
+
 test('joining a public round takes over a bot; private rounds make you wait', () => {
   const room = new Room({ code: 'PUBL', isPublic: true });
   const inbox = [];

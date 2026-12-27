@@ -1,7 +1,7 @@
 {
   "name": "overrun",
   "version": "0.1.0",
-  "description": "Online multiplayer endless-maze chase. Outclimb the glitch, outlast your rivals.",
+  "description": "A 3D maze chase for one to eight players, together or against each other.",
   "private": true,
   "type": "module",
   "engines": {

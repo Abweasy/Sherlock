@@ -778,9 +778,9 @@ body[data-screen='play'] #corner > :is([data-sound], #leave),
 body:not(:is([data-screen='lobby'], [data-screen='over'])) #room,
 body[data-screen='boot'] #corner,
 body[data-screen='home'] #leave,
-body.alone #talk-open,
+body.alone #talk-open { display: none; }
 /* A copy of the game without a server behind it. */
-body[data-offline] .online { display: none; }
+body[data-offline] .online { display: none !important; }
 body[data-screen='home'] #corner { right: var(--right); left: auto; }
 /* Two people have a corner each, so the menu moves to the middle. */
 .shared[data-screen='play'] #corner { left: 50%; transform: translateX(-50%); }

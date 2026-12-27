@@ -31,7 +31,7 @@ export const ITEMS = [
   { name: 'Swap', text: 'Trade places with whoever is in front.', first: 0, last: 2, only: 'versus' },
   { name: 'Shield', text: 'Takes back the next thing that would cost you a life.', first: 3, last: 1.5 },
   { name: 'Pop-ups', text: 'Fills every rival’s screen with junk windows.', first: 2, last: 2, only: 'versus' },
-  { name: 'Trap', text: 'Leaves a breakpoint that freezes whoever runs over it.', first: 2.5, last: 1 },
+  { name: 'Trap', text: 'Leaves a breakpoint that deletes bugs and freezes rivals.', first: 2.5, last: 1 },
   { name: 'Select all', text: 'Grabs every dot around you at once.', first: 1.5, last: 1.5 },
   { name: 'Bullet time', text: 'Bugs and the glitch slow to a crawl. You don’t.', first: 1.5, last: 3 },
   { name: 'Giant', text: 'Seven seconds big enough to flatten anything.', first: 1.5, last: 2.5 },
