@@ -27,6 +27,7 @@ const HALF = THREE.MathUtils.degToRad(FIELD / 2);
 const PITCH = THREE.MathUtils.degToRad(57); // how steeply we look down
 const AHEAD = 2.4; // rows the camera looks past whoever it follows
 const ROOM = [2.4, 3.2]; // rows it keeps in sight below and above them
+const SHARED_ROOM = [0.26, 0.24]; // the same for two on one screen, as parts of the picture: clear of the buttons and scores
 const FOLLOW = 0.26; // seconds it takes to catch up, more or less
 const SUN = [-9, 17, -5];
 const INTRO_SECONDS = 2.4;
@@ -209,7 +210,8 @@ export class View {
     const [below, above] = this.#rows(this.range, PITCH);
     const [xs, rows] = [spots.map((s) => s.x), spots.map((s) => s.row)];
     const [left, right, low, high] = [Math.min(...xs), Math.max(...xs), Math.min(...rows), Math.max(...rows)];
-    const apart = Math.max((high - low + ROOM[0] + ROOM[1]) / (below + above), (right - left + 3) / this.span);
+    const [under, over] = spots.length > 1 ? SHARED_ROOM.map((part) => part * (below + above)) : ROOM;
+    const apart = Math.max((high - low + under + over) / (below + above), (right - left + 3) / this.span);
     const zoom = Math.max(apart, 1) * (airborne ? 1.05 : 1);
     if (!this.at) this.zoom = zoom;
     this.zoom += (zoom - this.zoom) * (1 - Math.exp(-seconds / 0.45));
@@ -219,7 +221,7 @@ export class View {
     const goal = {
       x: MIDDLE + between((left + right) / 2 - MIDDLE, -slack, slack) * (upright ? 1 : 0.12),
       // A little ahead of them, unless that would leave somebody out.
-      row: between((low + high) / 2 + AHEAD, high + ROOM[1] - above * this.zoom, low - ROOM[0] + below * this.zoom),
+      row: between((low + high) / 2 + AHEAD, high + over - above * this.zoom, low - under + below * this.zoom),
     };
     if (!this.at || Math.abs(goal.row - this.at.row) > 45) this.at = goal;
     const follow = 1 - Math.exp(-seconds / FOLLOW);
