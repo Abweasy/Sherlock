@@ -118,8 +118,10 @@ export class World {
       for (let x = 0; x < W; x++) if (this.maze.isOpen(x, y)) open.push([x, y]);
     }
     open.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+    const n = this.players.length;
+    const spread = Math.min(1, (n + 1) / 6); // a few people start close together
     this.players.forEach((p, i) => {
-      const [x, y] = open[Math.floor(((i + 0.5) / this.players.length) * open.length)];
+      const [x, y] = open[Math.floor((0.5 + ((i + 0.5) / n - 0.5) * spread) * open.length)];
       p.x = x * UNIT;
       p.y = y * UNIT;
       p.row = y;

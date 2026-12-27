@@ -186,6 +186,18 @@ test('rooms: host controls, full rooms, host hand-over and leaving mid-round', (
   assert.equal(room.join({ name: 'late' }, () => {}), 0);
 });
 
+test('everyone starts on a tile of their own, and two people start close together', () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    for (const n of [1, 2, 3, 5, 8]) {
+      const { players, maze } = new World({ seed, players: roster(n) });
+      const spots = players.map((p) => [tileX(p), tileY(p)]);
+      assert.equal(new Set(spots.map(String)).size, n);
+      assert.ok(spots.every(([x, y]) => maze.isOpen(x, y)));
+      if (n === 2) assert.ok(Math.abs(spots[0][0] - spots[1][0]) <= 9, `seed ${seed}: ${spots.join(' | ')}`);
+    }
+  }
+});
+
 test('bots never go by the name of somebody in the room', () => {
   for (let seed = 1; seed <= 20; seed++) {
     const room = new Room({ bots: 5, random: mulberry32(seed) });
